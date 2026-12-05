@@ -1,0 +1,13 @@
+.git/
+.github/
+bin/
+data/
+docs/
+examples/
+*.log
+*.test
+*.out
+coverage*
+.env
+.env.*
+fileshare
