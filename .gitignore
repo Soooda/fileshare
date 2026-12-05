@@ -1,0 +1,21 @@
+# Build output
+/fileshare
+/bin/fileshare
+*.test
+*.out
+coverage*
+
+# Local data and logs
+data/
+*.log
+
+# Local environment and editor files
+.env
+.env.*
+!.env.example
+*.swp
+*.swo
+*~
+.DS_Store
+.idea/
+.vscode/
