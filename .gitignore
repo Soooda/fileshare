@@ -12,7 +12,6 @@ data/
 # Local environment and editor files
 .env
 .env.*
-!.env.example
 *.swp
 *.swo
 *~

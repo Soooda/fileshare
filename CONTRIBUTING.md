@@ -35,6 +35,8 @@ Add tests for behavior changes, especially security-sensitive paths such as toke
 - Keep documentation and examples portable.
 - Do not include production hostnames, IP addresses, home directories, or infrastructure names.
 
+Maintainers publishing a release should follow [docs/releases.md](docs/releases.md).
+
 ## License
 
 By contributing, you agree that your contributions will be licensed under AGPL-3.0.

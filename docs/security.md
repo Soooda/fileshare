@@ -26,7 +26,7 @@ The upload mode exposes only:
 - the upload form
 - multipart POST submission
 
-Upload mode has no listing, preview, download, deletion, or management routes. Run the modes with separate storage roots and separate containers.
+Upload mode has no listing, preview, download, deletion, or management routes. Run the modes with separate storage roots and separate service processes or instances.
 
 ## Upload limits
 
@@ -54,9 +54,9 @@ The service requires storage with reliable `flock`, Unix permissions, and same-f
 
 ## Logging
 
-Application logs do not include request URLs or capability tokens. The example Caddy configuration retains useful request metadata while redacting tokens from request URIs, referrers, and redirect `Location` headers.
+Application logs do not include request URLs or capability tokens. Configure the reverse proxy to retain useful request metadata while redacting tokens from request URIs, referrers, and redirect `Location` headers.
 
-If you use another reverse proxy, configure equivalent token redaction, including HTTP-to-HTTPS redirects. Avoid query-string logging, request-body logging, and third-party analytics on share pages.
+If the proxy cannot redact one of those fields, disable that field or avoid logging it. Avoid query-string logging, request-body logging, and third-party analytics on share pages.
 
 ## Data at rest
 

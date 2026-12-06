@@ -1,115 +1,47 @@
 # Deployment
 
-## Standalone binary
+## Install a release binary
 
-Build a static binary:
+Download the archive for the host architecture and verify it against the release checksums:
+
+```bash
+VERSION=v0.1.0
+case "$(uname -m)" in
+  x86_64) ARCH=amd64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
+ASSET="fileshare_${VERSION}_linux_${ARCH}.tar.gz"
+BASE="https://github.com/Soooda/fileshare/releases/download/${VERSION}"
+
+curl -fLO "${BASE}/${ASSET}"
+curl -fLO "${BASE}/SHA256SUMS"
+grep -F " ${ASSET}" SHA256SUMS > "${ASSET}.sha256"
+sha256sum -c "${ASSET}.sha256"
+tar -xzf "${ASSET}"
+sudo install -m 0755 fileshare /usr/local/bin/fileshare
+```
+
+The release archives are static Linux binaries and include the AGPL-3.0 license.
+
+## Build from source
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o fileshare .
+sudo install -m 0755 fileshare /usr/local/bin/fileshare
 ```
 
-Run the two modes with separate roots:
+## Run the two modes
+
+Use separate data roots and private listeners:
 
 ```bash
 fileshare serve --mode download --root ./data/downloads --addr 127.0.0.1:18080
 fileshare serve --mode upload --root ./data/uploads --addr 127.0.0.1:18081
 ```
 
-Keep both listeners private and place them behind a TLS reverse proxy.
-
-## Docker Compose
-
-The example files are under `examples/`. Relative paths are resolved from the directory containing the first Compose file.
-
-```bash
-cp examples/.env.example examples/.env
-```
-
-Edit `examples/.env`:
-
-```text
-FILESHARE_UID=1000
-FILESHARE_GID=1000
-FILESHARE_DATA_DIR=./data
-DOWNLOAD_DOMAIN=download.example.com
-UPLOAD_DOMAIN=upload.example.com
-ACME_EMAIL=admin@example.com
-```
-
-Use the numeric values from `id -u` and `id -g` when the container should write as your current user.
-
-Create and permission the data directories:
-
-```bash
-mkdir -p examples/data/downloads examples/data/uploads
-sudo chown -R "$(id -u):$(id -g)" examples/data
-```
-
-Start only the application containers:
-
-```bash
-docker compose --env-file examples/.env -f examples/compose.yaml up -d --build
-```
-
-The application containers publish no ports.
-
-## Bundled Caddy
-
-The Caddy overlay adds the only public listeners:
-
-```bash
-docker compose --env-file examples/.env \
-  -f examples/compose.yaml \
-  -f examples/compose.caddy.yaml \
-  up -d --build
-```
-
-Before starting Caddy:
-
-1. Create DNS A/AAAA records for both configured domains pointing to the server.
-2. Ensure ports 80 and 443 are reachable.
-3. Ensure the configured ACME email is correct.
-
-Caddy obtains and renews certificates automatically. The example Caddyfile:
-
-- routes only `/s/*` to the download service
-- routes only `/u/*` to the upload service
-- returns 404 for every other public path
-- keeps `/healthz` internal
-- redacts capability tokens from access logs
-
-## Existing Docker reverse proxy
-
-Attach your existing reverse proxy container to the Compose-created network. The network is named `backend` within the Compose project, so its Docker name is `<project>_backend`. With the provided files, the default project name is usually `examples`, producing `examples_backend`.
-
-Configure the proxy to preserve the original `Host` header and route:
-
-```text
-download hostname /s/*  -> share-download:8080
-upload hostname   /u/*  -> share-upload:8080
-```
-
-Do not expose the application containers directly to the Internet.
-
-## Host-based reverse proxy
-
-Use the loopback-only override:
-
-```bash
-docker compose --env-file examples/.env \
-  -f examples/compose.yaml \
-  -f examples/compose.external-proxy.yaml \
-  up -d --build
-```
-
-The override publishes:
-
-```text
-127.0.0.1:18080 -> share-download:8080
-127.0.0.1:18081 -> share-upload:8080
-```
-
-Configure the host proxy to terminate TLS and forward to those addresses.
+Run each mode under a dedicated service account with write access only to its own data root. Keep both listeners private and place them behind a TLS reverse proxy.
 
 ## Reverse-proxy requirements
 
@@ -117,25 +49,28 @@ A production proxy must:
 
 - use TLS for public links
 - preserve the original `Host` header
+- route download share paths only to the download listener
+- route upload share paths only to the upload listener
 - support request bodies at least as large as the configured upload quota
 - avoid small request-body limits
 - use timeouts appropriate for large uploads and ZIP downloads
-- redact capability tokens from access logs
+- redact capability tokens from access logs, including redirects
 - avoid caching share pages or file responses
+- keep `/healthz` internal
+
+Do not expose either application listener directly to the Internet.
 
 ## Health checks
 
-Each application server exposes `GET /healthz` and returns `ok`. Keep this endpoint internal and probe it from the Compose network or your monitoring system. The `scratch` runtime image intentionally contains no shell or HTTP client.
+Each server exposes `GET /healthz` and returns `ok`. Probe this endpoint from the host, a private network, or the reverse proxy.
 
 ## Permissions and storage
 
-The application containers run as the numeric UID/GID configured in `examples/.env`. The bind-mounted directories must be writable by that identity.
-
-Recommended permissions:
+The service identity must be able to write to both data roots. Recommended permissions are:
 
 ```bash
-sudo chown -R "$(id -u):$(id -g)" examples/data
-sudo chmod -R 700 examples/data
+sudo chown -R fileshare:fileshare ./data
+sudo chmod -R 700 ./data
 ```
 
 Use storage that supports `flock`, Unix permissions, and same-filesystem atomic rename. Network filesystems may not provide consistent locking semantics.
@@ -146,10 +81,9 @@ Include both data roots in normal backups. Stop the service or snapshot the file
 
 ## Upgrades
 
-```bash
-git pull
-docker compose --env-file examples/.env -f examples/compose.yaml build
-docker compose --env-file examples/.env -f examples/compose.yaml up -d
-```
+1. Download and verify the new release binary.
+2. Replace `/usr/local/bin/fileshare`.
+3. Restart the download and upload service units.
+4. Verify both `/healthz` endpoints and a known share link.
 
-If you use the Caddy overlay, include the same overlay in the final `up` command.
+Keep the previous binary available until the upgrade has been verified.

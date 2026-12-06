@@ -21,7 +21,7 @@ Each share directory contains:
       <sanitized-name>     # uploaded object
 ```
 
-Download and upload roots must be different in production. The CLI defaults keep them separate, and the Compose example mounts separate directories.
+Download and upload roots must be different in production. The CLI defaults keep them separate, and each server mode should be configured with its own root.
 
 ## Metadata
 

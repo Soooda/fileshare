@@ -19,17 +19,45 @@ Each link is protected by a cryptographically random bearer token. There are no 
 - Explicit dry-run-by-default purge commands.
 - Atomic metadata writes, per-share filesystem locks, and all-or-nothing multipart uploads.
 - Separate storage roots for download and upload modes.
-- Minimal Docker images and an optional Caddy deployment example.
 
 ## Requirements
 
 `fileshare` targets Linux and other Unix-like systems that provide `flock`, `statfs`, Unix permissions, and same-filesystem atomic rename. Windows is not currently supported.
 
 - Go 1.27 or newer to build from source.
-- Docker and Docker Compose for the container examples.
 - A TLS reverse proxy for any non-local deployment.
 
-## Install from source
+## Install
+
+### From a release
+
+Download the archive for your Linux architecture, verify it against the release checksums, and install the binary:
+
+```bash
+VERSION=v0.1.0
+case "$(uname -m)" in
+  x86_64) ARCH=amd64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
+ASSET="fileshare_${VERSION}_linux_${ARCH}.tar.gz"
+BASE="https://github.com/Soooda/fileshare/releases/download/${VERSION}"
+
+curl -fLO "${BASE}/${ASSET}"
+curl -fLO "${BASE}/SHA256SUMS"
+grep -F " ${ASSET}" SHA256SUMS > "${ASSET}.sha256"
+sha256sum -c "${ASSET}.sha256"
+tar -xzf "${ASSET}"
+sudo install -m 0755 fileshare /usr/local/bin/fileshare
+
+install -m 0755 bin/share-download "$HOME/.local/bin/share-download"
+install -m 0755 bin/share-upload "$HOME/.local/bin/share-upload"
+```
+
+Ensure `/usr/local/bin` is on `PATH`. The wrappers invoke `fileshare` from `PATH`.
+
+### From source
 
 ```bash
 go install .
@@ -107,45 +135,9 @@ Relative or empty `XDG_DATA_HOME` values fall back to `$HOME/.local/share`.
 
 See [docs/configuration.md](docs/configuration.md) for all flags, defaults, and TTL/size syntax.
 
-## Docker quick start
+## Deployment
 
-The example Compose files live under `examples/`. Relative data paths are resolved from that directory.
-
-```bash
-cp examples/.env.example examples/.env
-# Edit examples/.env: set FILESHARE_UID, FILESHARE_GID, domains, and ACME email.
-
-mkdir -p examples/data/downloads examples/data/uploads
-sudo chown -R "$(id -u):$(id -g)" examples/data
-
-docker compose --env-file examples/.env -f examples/compose.yaml up -d --build
-```
-
-The application containers publish no ports. Use one of the documented reverse-proxy arrangements in [docs/deployment.md](docs/deployment.md).
-
-### Bundled Caddy
-
-```bash
-docker compose --env-file examples/.env \
-  -f examples/compose.yaml \
-  -f examples/compose.caddy.yaml \
-  up -d --build
-```
-
-Create DNS records for the configured domains pointing to the server before Caddy attempts certificate issuance.
-
-### Existing reverse proxy
-
-For a host-based proxy, use the loopback-only override:
-
-```bash
-docker compose --env-file examples/.env \
-  -f examples/compose.yaml \
-  -f examples/compose.external-proxy.yaml \
-  up -d --build
-```
-
-This publishes only `127.0.0.1:18080` and `127.0.0.1:18081`.
+See [docs/deployment.md](docs/deployment.md) for standalone-binary deployment, permissions, health checks, reverse-proxy requirements, backups, and upgrades.
 
 ## Retention and cleanup
 
@@ -181,13 +173,6 @@ go test ./...
 go vet ./...
 go build ./...
 go test -race ./...
-```
-
-Run the container test suite with:
-
-```bash
-docker run --rm -v "$PWD":/src -w /src golang:1.27-alpine \
-  sh -c 'go test ./... && go vet ./... && go build ./...'
 ```
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
