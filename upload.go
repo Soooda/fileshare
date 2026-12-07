@@ -4,23 +4,30 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 )
 
+var (
+	errShareBusy          = errors.New("share is busy")
+	errShareUnavailable   = errors.New("share is not available")
+	errTooManyDirectories = errors.New("upload has too many directories")
+)
+
+const maxShareDirectories = 10000
+
 type stagedObject struct {
-	TmpDir  string
-	Object  string
-	Name    string
-	Size    int64
-	ModTime time.Time
+	RelativePath string
+	Size         int64
+	ModTime      time.Time
 }
 
 func createUploadShare(root, baseURL string, ttl time.Duration, maxFile int64, maxFiles int, maxTotal, minFree int64) (string, error) {
@@ -36,7 +43,7 @@ func createUploadShare(root, baseURL string, ttl time.Duration, maxFile int64, m
 	}
 	now := time.Now().UTC()
 	meta := ShareMeta{
-		Version:      schemaVersion,
+		Version:      uploadSchemaVersion,
 		Mode:         "upload",
 		CreatedAt:    now,
 		ExpiresAt:    now.Add(ttl),
@@ -82,7 +89,7 @@ func (s *Server) openActiveUpload(token string, exclusive bool) (ShareMeta, stri
 		return ShareMeta{}, "", func() {}, err
 	}
 	if !locked {
-		return ShareMeta{}, "", func() {}, errors.New("share is busy")
+		return ShareMeta{}, "", func() {}, errShareBusy
 	}
 	meta, err := loadMeta(dir)
 	if err != nil {
@@ -91,7 +98,7 @@ func (s *Server) openActiveUpload(token string, exclusive bool) (ShareMeta, stri
 	}
 	if meta.Mode != "upload" || !shareActive(meta, time.Now().UTC()) {
 		unlockShare(lock)
-		return ShareMeta{}, "", func() {}, errors.New("share is not available")
+		return ShareMeta{}, "", func() {}, errShareUnavailable
 	}
 	return meta, dir, func() { unlockShare(lock) }, nil
 }
@@ -104,11 +111,12 @@ func (s *Server) serveUploadPage(w http.ResponseWriter, r *http.Request, token s
 	}
 	defer unlock()
 	renderHTML(w, "upload.html", map[string]any{
-		"Token":       token,
-		"ExpiresAt":   meta.ExpiresAt,
-		"MaxFileSize": humanBytes(meta.MaxFileSize),
-		"MaxFiles":    meta.MaxFiles,
-		"MaxTotal":    humanBytes(meta.MaxTotalSize),
+		"Token":        token,
+		"ExpiresAt":    meta.ExpiresAt,
+		"MaxFileSize":  humanBytes(meta.MaxFileSize),
+		"MaxFiles":     meta.MaxFiles,
+		"MaxTotal":     humanBytes(meta.MaxTotalSize),
+		"UploadScript": templateJS(uploadScript),
 	})
 }
 
@@ -123,18 +131,23 @@ func (s *Server) serveUploadPost(w http.ResponseWriter, r *http.Request, token s
 
 	meta, dir, unlock, err := s.openActiveUpload(token, true)
 	if err != nil {
-		notFound(w)
+		writeUploadOpenError(w, err)
 		return
 	}
 	defer unlock()
 
 	existingTotal := totalSize(meta.Files)
 	remaining := meta.MaxTotalSize - existingTotal
-	if remaining <= 0 {
+	remainingFiles := meta.MaxFiles - len(meta.Files)
+	if remaining <= 0 || remainingFiles <= 0 {
 		http.Error(w, "Upload quota exhausted", http.StatusRequestEntityTooLarge)
 		return
 	}
-	maxBody := remaining + int64(meta.MaxFiles+1)*(1<<20)
+	directoryAllowance := maxShareDirectories - shareDirectoryCount(meta.Files)
+	if directoryAllowance < 0 {
+		directoryAllowance = 0
+	}
+	maxBody := remaining + int64(remainingFiles+1)*(1<<20)
 	if r.ContentLength > maxBody {
 		http.Error(w, "Upload too large", http.StatusRequestEntityTooLarge)
 		return
@@ -145,13 +158,37 @@ func (s *Server) serveUploadPost(w http.ResponseWriter, r *http.Request, token s
 		http.Error(w, "Expected multipart/form-data", http.StatusBadRequest)
 		return
 	}
-	reader := multipart.NewReader(r.Body, params["boundary"])
-	var staged []stagedObject
+
+	filesRoot := filepath.Join(dir, "files")
+	if err := os.MkdirAll(filesRoot, 0o700); err != nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	if err := syncDir(dir); err != nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	stagingDir, err := os.MkdirTemp(filesRoot, ".tmp-")
+	if err != nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	finalDir := ""
+	batchRenamed := false
+	committed := false
 	defer func() {
-		for _, item := range staged {
-			_ = os.RemoveAll(item.TmpDir)
+		if stagingDir != "" {
+			_ = os.RemoveAll(stagingDir)
+		}
+		if batchRenamed && !committed {
+			_ = os.RemoveAll(finalDir)
 		}
 	}()
+
+	reader := multipart.NewReader(r.Body, params["boundary"])
+	var staged []stagedObject
+	seenFiles := make(map[string]struct{})
+	seenDirs := make(map[string]struct{})
 	var stagedTotal int64
 	for {
 		part, err := reader.NextPart()
@@ -159,10 +196,15 @@ func (s *Server) serveUploadPost(w http.ResponseWriter, r *http.Request, token s
 			break
 		}
 		if err != nil {
-			http.Error(w, "Invalid upload", http.StatusBadRequest)
+			if isMaxBytesError(err) {
+				http.Error(w, "Upload too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "Invalid upload", http.StatusBadRequest)
+			}
 			return
 		}
-		if part.FormName() != "files" || part.FileName() == "" {
+		disposition, partParams, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if err != nil || disposition != "form-data" || partParams["name"] != "files" || partParams["filename"] == "" {
 			_ = part.Close()
 			http.Error(w, "Invalid upload part", http.StatusBadRequest)
 			return
@@ -172,27 +214,51 @@ func (s *Server) serveUploadPost(w http.ResponseWriter, r *http.Request, token s
 			http.Error(w, "Too many files", http.StatusRequestEntityTooLarge)
 			return
 		}
-		name := sanitizeFilename(part.FileName())
-		tmpDir, err := os.MkdirTemp(filepath.Join(dir, "objects"), ".tmp-")
+		relativePath, err := sanitizeUploadRelativePath(partParams["filename"])
 		if err != nil {
+			_ = part.Close()
+			http.Error(w, "Invalid upload path", http.StatusBadRequest)
+			return
+		}
+		if err := reserveUploadPath(relativePath, seenFiles, seenDirs, directoryAllowance); err != nil {
+			_ = part.Close()
+			if errors.Is(err, errTooManyDirectories) {
+				http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, err.Error(), http.StatusConflict)
+			}
+			return
+		}
+		filePath := filepath.Join(stagingDir, filepath.FromSlash(relativePath))
+		if err := os.MkdirAll(filepath.Dir(filePath), 0o700); err != nil {
 			_ = part.Close()
 			http.Error(w, "Storage error", http.StatusInternalServerError)
 			return
 		}
-		item := stagedObject{TmpDir: tmpDir, Name: name, ModTime: time.Now().UTC()}
-		filePath := filepath.Join(tmpDir, name)
 		f, err := os.OpenFile(filePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			_ = part.Close()
-			http.Error(w, "Storage error", http.StatusInternalServerError)
+			if os.IsExist(err) {
+				http.Error(w, "Duplicate upload path", http.StatusConflict)
+			} else {
+				http.Error(w, "Storage error", http.StatusInternalServerError)
+			}
 			return
 		}
 		n, copyErr := io.Copy(f, io.LimitReader(part, meta.MaxFileSize+1))
 		syncErr := f.Sync()
 		closeErr := f.Close()
 		_ = part.Close()
-		if copyErr != nil || syncErr != nil || closeErr != nil {
-			http.Error(w, "Upload failed", http.StatusBadRequest)
+		if copyErr != nil {
+			if isMaxBytesError(copyErr) {
+				http.Error(w, "Upload too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "Upload failed", http.StatusBadRequest)
+			}
+			return
+		}
+		if syncErr != nil || closeErr != nil {
+			http.Error(w, "Upload failed", http.StatusInternalServerError)
 			return
 		}
 		if n > meta.MaxFileSize {
@@ -203,8 +269,7 @@ func (s *Server) serveUploadPost(w http.ResponseWriter, r *http.Request, token s
 			http.Error(w, "Upload quota exhausted", http.StatusRequestEntityTooLarge)
 			return
 		}
-		item.Size = n
-		staged = append(staged, item)
+		staged = append(staged, stagedObject{RelativePath: relativePath, Size: n, ModTime: time.Now().UTC()})
 		stagedTotal += n
 	}
 	if len(staged) == 0 {
@@ -219,40 +284,155 @@ func (s *Server) serveUploadPost(w http.ResponseWriter, r *http.Request, token s
 		http.Error(w, "Insufficient disk space", http.StatusInsufficientStorage)
 		return
 	}
-
-	committed := make([]string, 0, len(staged))
-	for i := range staged {
-		object, err := randomObjectID()
-		if err != nil {
-			s.rollbackObjects(dir, committed)
-			http.Error(w, "Storage error", http.StatusInternalServerError)
-			return
-		}
-		finalDir := filepath.Join(dir, "objects", object)
-		if err := os.Rename(staged[i].TmpDir, finalDir); err != nil {
-			s.rollbackObjects(dir, committed)
-			http.Error(w, "Storage error", http.StatusInternalServerError)
-			return
-		}
-		staged[i].Object = object
-		staged[i].TmpDir = ""
-		committed = append(committed, object)
-	}
-	for _, item := range staged {
-		meta.Files = append(meta.Files, FileMeta{Object: item.Object, Name: item.Name, Size: item.Size, ModTime: item.ModTime})
-	}
-	if err := writeMetaAtomic(dir, meta); err != nil {
-		s.rollbackObjects(dir, committed)
+	if err := syncTreeDirs(stagingDir); err != nil {
 		http.Error(w, "Storage error", http.StatusInternalServerError)
 		return
 	}
+	if !shareActive(meta, time.Now().UTC()) {
+		notFound(w)
+		return
+	}
+
+	batch, err := randomObjectID()
+	if err != nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	candidate := filepath.Join(filesRoot, batch)
+	if _, err := os.Lstat(candidate); err == nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	} else if !os.IsNotExist(err) {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	finalDir = candidate
+	if err := os.Rename(stagingDir, finalDir); err != nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	batchRenamed = true
+	stagingDir = ""
+	if err := syncDir(filesRoot); err != nil {
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	// This is the commit boundary. Once it passes, allow the metadata commit
+	// to finish even if the link expires during the write.
+	if !shareActive(meta, time.Now().UTC()) {
+		notFound(w)
+		return
+	}
+	for _, item := range staged {
+		meta.Files = append(meta.Files, FileMeta{
+			Object:  batch,
+			Batch:   batch,
+			Name:    item.RelativePath,
+			Size:    item.Size,
+			ModTime: item.ModTime,
+		})
+	}
+	meta.Version = uploadSchemaVersion
+	if err := writeMetaAtomic(dir, meta); err != nil {
+		if errors.Is(err, errMetaNeedsSync) {
+			// The metadata rename committed the batch. Keep it, but do not
+			// report success when its directory entry is not known durable.
+			committed = true
+			http.Error(w, "Upload may have committed, but durability sync failed; verify before retrying", http.StatusInternalServerError)
+			return
+		}
+		http.Error(w, "Storage error", http.StatusInternalServerError)
+		return
+	}
+	committed = true
 	renderHTML(w, "success.html", map[string]any{"Count": len(staged)})
 }
 
-func (s *Server) rollbackObjects(dir string, objects []string) {
-	for _, object := range objects {
-		_ = os.RemoveAll(filepath.Join(dir, "objects", object))
+func writeUploadOpenError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errShareBusy):
+		http.Error(w, "Share is busy; retry after the active transfer finishes", http.StatusConflict)
+	case errors.Is(err, errShareUnavailable), errors.Is(err, errInvalidToken), errors.Is(err, os.ErrNotExist):
+		notFound(w)
+	default:
+		http.Error(w, "Storage error", http.StatusInternalServerError)
 	}
+}
+
+func shareDirectoryCount(files []FileMeta) int {
+	batches := make(map[string]map[string]struct{})
+	for _, file := range files {
+		if file.Batch == "" {
+			continue
+		}
+		dirs := batches[file.Batch]
+		if dirs == nil {
+			dirs = make(map[string]struct{})
+			batches[file.Batch] = dirs
+		}
+		for ancestor := path.Dir(file.Name); ancestor != "."; ancestor = path.Dir(ancestor) {
+			dirs[ancestor] = struct{}{}
+		}
+	}
+	total := 0
+	for _, dirs := range batches {
+		total += len(dirs)
+	}
+	return total
+}
+
+func reserveUploadPath(name string, files, dirs map[string]struct{}, maxDirs int) error {
+	if _, exists := files[name]; exists {
+		return errors.New("duplicate upload path")
+	}
+	if _, exists := dirs[name]; exists {
+		return errors.New("upload path conflicts with a directory")
+	}
+	for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
+		if _, exists := files[ancestor]; exists {
+			return errors.New("upload path conflicts with a file")
+		}
+	}
+	newDirs := 0
+	for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
+		if _, exists := dirs[ancestor]; !exists {
+			newDirs++
+		}
+	}
+	if len(dirs)+newDirs > maxDirs {
+		return errTooManyDirectories
+	}
+	for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
+		dirs[ancestor] = struct{}{}
+	}
+	files[name] = struct{}{}
+	return nil
+}
+
+func syncTreeDirs(root string) error {
+	var dirs []string
+	if err := filepath.WalkDir(root, func(filePath string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			dirs = append(dirs, filePath)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := syncDir(dirs[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isMaxBytesError(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	return errors.As(err, &maxBytesErr)
 }
 
 func ensureFreeSpace(path string, required uint64) error {
@@ -265,10 +445,4 @@ func ensureFreeSpace(path string, required uint64) error {
 		return fmt.Errorf("need %d available bytes, have %d", required, available)
 	}
 	return nil
-}
-
-func logUploadError(err error) {
-	if err != nil {
-		log.Printf("upload error: %v", err)
-	}
 }

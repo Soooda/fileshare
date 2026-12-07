@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -15,11 +16,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	schemaVersion = 1
+	schemaVersion       = 1
+	uploadSchemaVersion = 2
 
 	defaultTTL         = 24 * time.Hour
 	defaultMaxFileSize = int64(1 << 30)
@@ -27,7 +30,10 @@ const (
 	defaultMaxTotal    = int64(10 << 30)
 	defaultMinFree     = int64(20 << 30)
 
-	maxShareFiles = 10000
+	maxShareFiles     = 10000
+	maxPathBytes      = 4096
+	maxPathComponents = 128
+	maxFilenameBytes  = 255
 )
 
 var (
@@ -38,12 +44,14 @@ var (
 )
 
 var (
-	errInvalidToken = errors.New("invalid share token")
-	errInvalidMode  = errors.New("invalid share mode")
+	errInvalidToken  = errors.New("invalid share token")
+	errInvalidMode   = errors.New("invalid share mode")
+	errMetaNeedsSync = errors.New("metadata committed but directory sync failed")
 )
 
 type FileMeta struct {
 	Object  string    `json:"object"`
+	Batch   string    `json:"batch,omitempty"`
 	Name    string    `json:"name"`
 	Size    int64     `json:"size"`
 	ModTime time.Time `json:"mod_time"`
@@ -155,11 +163,19 @@ func loadMeta(dir string) (ShareMeta, error) {
 	if err != nil {
 		return meta, err
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&meta); err != nil {
 		return meta, err
 	}
-	if meta.Version != schemaVersion {
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return meta, errors.New("metadata contains trailing data")
+	}
+	if meta.Version != schemaVersion && meta.Version != uploadSchemaVersion {
 		return meta, errors.New("unsupported metadata version")
+	}
+	if meta.Version == uploadSchemaVersion && meta.Mode != "upload" {
+		return meta, errors.New("version 2 metadata is only supported for uploads")
 	}
 	if meta.Mode != "download" && meta.Mode != "upload" {
 		return meta, errInvalidMode
@@ -174,11 +190,60 @@ func loadMeta(dir string) (ShareMeta, error) {
 		return meta, errors.New("upload metadata is missing limits")
 	}
 	for _, file := range meta.Files {
-		if !validObjectID(file.Object) || file.Name == "" || file.Size < 0 {
-			return meta, errors.New("metadata contains an invalid file entry")
+		if err := validateFileMeta(meta, file); err != nil {
+			return meta, err
 		}
 	}
+	if err := validateBatchFilePaths(meta.Files); err != nil {
+		return meta, err
+	}
 	return meta, nil
+}
+
+func validateFileMeta(meta ShareMeta, file FileMeta) error {
+	if !validObjectID(file.Object) || file.Name == "" || file.Size < 0 {
+		return errors.New("metadata contains an invalid file entry")
+	}
+	if file.Batch != "" {
+		if meta.Version != uploadSchemaVersion || meta.Mode != "upload" || file.Batch != file.Object {
+			return errors.New("metadata contains an invalid batch entry")
+		}
+		safe, err := sanitizeUploadRelativePath(file.Name)
+		if err != nil || safe != file.Name {
+			return errors.New("metadata contains an invalid batch path")
+		}
+		return nil
+	}
+	if meta.Mode == "upload" && (strings.ContainsAny(file.Name, `/\`) || sanitizeFilename(file.Name) != file.Name) {
+		return errors.New("metadata contains an invalid legacy upload name")
+	}
+	return nil
+}
+
+func validateBatchFilePaths(files []FileMeta) error {
+	batches := make(map[string]map[string]struct{})
+	for _, file := range files {
+		if file.Batch == "" {
+			continue
+		}
+		if batches[file.Batch] == nil {
+			batches[file.Batch] = make(map[string]struct{})
+		}
+		if _, exists := batches[file.Batch][file.Name]; exists {
+			return errors.New("metadata contains duplicate batch paths")
+		}
+		batches[file.Batch][file.Name] = struct{}{}
+	}
+	for _, paths := range batches {
+		for name := range paths {
+			for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
+				if _, exists := paths[ancestor]; exists {
+					return errors.New("metadata contains conflicting batch paths")
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func writeMetaAtomic(dir string, meta ShareMeta) error {
@@ -208,7 +273,29 @@ func writeMetaAtomic(dir string, meta ShareMeta) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, filepath.Join(dir, "meta.json"))
+	if err := os.Rename(tmpName, filepath.Join(dir, "meta.json")); err != nil {
+		return err
+	}
+	var lastSyncErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		lastSyncErr = syncDir(dir)
+		if lastSyncErr == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %v", errMetaNeedsSync, lastSyncErr)
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return err
+	}
+	return nil
 }
 
 func lockShare(dir string, exclusive bool) (*os.File, error) {
@@ -283,6 +370,34 @@ func objectPath(dir, object string) (string, error) {
 		return "", errors.New("invalid object ID")
 	}
 	return filepath.Join(dir, "objects", object), nil
+}
+
+func batchPath(dir, batch string) (string, error) {
+	if !validObjectID(batch) {
+		return "", errors.New("invalid batch ID")
+	}
+	return filepath.Join(dir, "files", batch), nil
+}
+
+func uploadPayloadPath(dir string, file FileMeta) (string, error) {
+	if file.Batch != "" {
+		if file.Batch != file.Object {
+			return "", errors.New("invalid batch entry")
+		}
+		base, err := batchPath(dir, file.Batch)
+		if err != nil {
+			return "", err
+		}
+		safe, err := sanitizeUploadRelativePath(file.Name)
+		if err != nil || safe != file.Name {
+			return "", errors.New("invalid batch path")
+		}
+		return filepath.Join(base, filepath.FromSlash(safe)), nil
+	}
+	if !validObjectID(file.Object) || file.Name == "" || strings.ContainsAny(file.Name, `/\`) {
+		return "", errors.New("invalid legacy upload entry")
+	}
+	return filepath.Join(dir, "objects", file.Object, file.Name), nil
 }
 
 func copyRegularFile(src, dst string, modTime time.Time) (int64, error) {
@@ -364,7 +479,12 @@ func sanitizeFilename(name string) string {
 	if reserved {
 		name = "_" + name
 	}
-	return truncateUTF8(name, 255)
+	name = truncateUTF8(name, maxFilenameBytes)
+	name = strings.TrimSpace(strings.TrimRight(name, ". "))
+	if name == "" {
+		name = "file"
+	}
+	return name
 }
 
 func truncateUTF8(s string, max int) string {
@@ -383,8 +503,7 @@ func truncateUTF8(s string, max int) string {
 
 func sanitizeDisplayPath(name string) (string, error) {
 	name = filepath.ToSlash(name)
-	name = path.Clean(name)
-	if name == "." || name == "" || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+	if name == "" || path.IsAbs(name) {
 		return "", errors.New("unsafe display path")
 	}
 	parts := strings.Split(name, "/")
@@ -392,9 +511,60 @@ func sanitizeDisplayPath(name string) (string, error) {
 		if part == "" || part == "." || part == ".." {
 			return "", errors.New("unsafe display path component")
 		}
-		parts[i] = sanitizeFilename(part)
+		parts[i] = sanitizeDownloadComponent(part)
 	}
 	return strings.Join(parts, "/"), nil
+}
+
+func sanitizeDownloadComponent(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if r == 0 || r == '/' || r == '\\' {
+			b.WriteRune('_')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return truncateUTF8(b.String(), maxFilenameBytes)
+}
+
+func sanitizeUploadRelativePath(name string) (string, error) {
+	if !utf8.ValidString(name) {
+		return "", errors.New("path is not valid UTF-8")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", errors.New("path contains a control character")
+		}
+	}
+	name = strings.ReplaceAll(name, `\`, "/")
+	if name == "" || strings.HasPrefix(name, "/") {
+		return "", errors.New("path must be relative")
+	}
+	if len(name) >= 2 && name[1] == ':' && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) {
+		return "", errors.New("drive-prefixed paths are not allowed")
+	}
+	if len(name) > maxPathBytes {
+		return "", errors.New("path is too long")
+	}
+	parts := strings.Split(name, "/")
+	if len(parts) > maxPathComponents {
+		return "", errors.New("path has too many components")
+	}
+	for i, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", errors.New("path contains an unsafe component")
+		}
+		if len(part) > maxFilenameBytes {
+			return "", errors.New("path component is too long")
+		}
+		parts[i] = sanitizeFilename(part)
+	}
+	safe := strings.Join(parts, "/")
+	if len(safe) > maxPathBytes {
+		return "", errors.New("path is too long")
+	}
+	return safe, nil
 }
 
 func parseTTL(value string) (time.Duration, error) {

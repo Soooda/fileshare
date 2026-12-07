@@ -36,16 +36,18 @@ Upload links enforce:
 - maximum file count
 - aggregate size across the share
 - a global concurrency cap
+- a per-share directory budget for uploaded folder trees
 - a configurable free-space reserve
 
-Uploads are streamed to temporary object directories and committed only after the complete multipart request passes validation. Failed requests do not leave committed partial files.
+Uploads are streamed to a temporary batch tree and committed only after the complete multipart request passes validation. Failed requests do not leave committed partial batches. Activity is rechecked at the final commit boundary; a request that passes that check may finish committing even if the link expires during the metadata write.
 
 Limits bound resource use but are not a complete abuse-prevention system. Use a reverse proxy, monitoring, and short expirations for public-facing deployments.
 
 ## Filesystem safety
 
-- Tokens and object IDs are validated before path construction.
-- User-supplied filenames never become filesystem paths directly.
+- Tokens, object IDs, and batch IDs are validated before path construction.
+- Upload paths are treated as untrusted: absolute paths, traversal, control characters, and unsafe components are rejected, and each component is sanitized before use under a batch directory.
+- The upload page uses a hash-pinned inline script and same-origin XHR under a restrictive Content Security Policy.
 - Symlinks and special files are rejected during download creation.
 - Metadata is written atomically.
 - Per-share `flock` locks coordinate readers, uploads, revocation, purge, and cleanup.

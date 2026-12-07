@@ -87,3 +87,5 @@ Include both data roots in normal backups. Stop the service or snapshot the file
 4. Verify both `/healthz` endpoints and a known share link.
 
 Keep the previous binary available until the upgrade has been verified.
+
+Version 0.2 and newer can read version 1 upload metadata, but older binaries reject version 2 upload metadata. Do not roll back an upload service to an older binary after version 2 batches have been committed unless you also restore a compatible metadata/data backup.

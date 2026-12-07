@@ -8,8 +8,8 @@ Releases are created automatically when a tag matching `v*` is pushed.
 2. Create an annotated version tag:
 
    ```bash
-   git tag -a v0.1.0 -m "Release v0.1.0"
-   git push origin v0.1.0
+   git tag -a v0.2.0 -m "Release v0.2.0"
+   git push origin v0.2.0
    ```
 
 3. Wait for the `Release` GitHub Actions workflow to finish.
@@ -20,7 +20,7 @@ Releases are created automatically when a tag matching `v*` is pushed.
 5. Download an archive and verify it before distributing it:
 
    ```bash
-   VERSION=v0.1.0
+   VERSION=v0.2.0
    ARCH=arm64
    ASSET="fileshare_${VERSION}_linux_${ARCH}.tar.gz"
    BASE="https://github.com/Soooda/fileshare/releases/download/${VERSION}"

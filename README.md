@@ -14,6 +14,7 @@ Each link is protected by a cryptographically random bearer token. There are no 
 - Private download links for individual files, multiple files, or directory trees.
 - Streaming ZIP downloads for multi-file shares.
 - Upload-only recipient pages with per-file, file-count, and aggregate-size limits.
+- Real-time overall upload progress, folder selection, and preserved directory trees.
 - Default 24-hour expiration and 1 GiB per uploaded file.
 - Expiration and revocation disable access while retaining data.
 - Explicit dry-run-by-default purge commands.
@@ -34,7 +35,7 @@ Each link is protected by a cryptographically random bearer token. There are no 
 Download the archive for your Linux architecture, verify it against the release checksums, and install the binary:
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.2.0
 case "$(uname -m)" in
   x86_64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
@@ -103,6 +104,7 @@ fileshare upload [--root DIR] [--base-url URL] [options]
 share-download list
 share-upload list
 share-upload path <token>
+share-upload files <token>
 share-download revoke <token>
 share-upload revoke <token>
 share-download purge-expired
@@ -112,6 +114,7 @@ share-upload purge-expired --include-revoked --apply
 
 - `list` shows active, expired, and revoked shares.
 - `path` prints the local directory for an upload share.
+- `files` lists retained upload payloads and their paths inside an upload share.
 - `revoke` disables a link immediately but retains its data.
 - `purge-expired` is a dry run unless `--apply` is supplied.
 - `--include-revoked` also makes revoked shares eligible for purge.
@@ -145,7 +148,10 @@ Expiration and revocation return HTTP 404 but do not delete files. Retrieve uplo
 
 ```bash
 share-upload path <token>
+share-upload files <token>
 ```
+
+New uploads are stored under `files/<batch-id>/` with their uploaded directory structure preserved. Each upload request is a separate batch. Shares created by older versions remain in the legacy `objects/<object-id>/` layout; their original folder paths were not recorded and cannot be recovered.
 
 Permanently delete eligible data only after reviewing the dry-run output:
 
@@ -154,7 +160,7 @@ share-upload purge-expired --include-revoked
 share-upload purge-expired --include-revoked --apply
 ```
 
-The background janitor removes only stale temporary upload objects and incomplete share directories. It never deletes committed shares.
+The background janitor removes only stale temporary upload directories, unreferenced upload batches, and incomplete share directories. It never deletes committed shares.
 
 See [docs/storage-and-retention.md](docs/storage-and-retention.md) for the on-disk layout and backup guidance.
 

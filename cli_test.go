@@ -202,6 +202,16 @@ func TestManagementCommandIgnoresInvalidBaseURL(t *testing.T) {
 	}
 }
 
+func TestUploadFilesCommandValidatesArguments(t *testing.T) {
+	t.Setenv("FILESHARE_UPLOAD_ROOT", t.TempDir())
+	if err := uploadCLI([]string{"files"}); err == nil {
+		t.Fatal("uploadCLI(files) accepted a missing token")
+	}
+	if err := uploadCLI([]string{"files", "bad-token"}); err == nil {
+		t.Fatal("uploadCLI(files) accepted an invalid token")
+	}
+}
+
 func TestResolveCLIConfigRejectsInvalidMode(t *testing.T) {
 	if _, err := resolveCLIConfig("other"); err == nil {
 		t.Fatal("resolveCLIConfig(other) unexpectedly succeeded")

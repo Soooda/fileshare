@@ -195,6 +195,11 @@ func uploadCLI(args []string) error {
 				return errors.New("usage: share-upload path <token>")
 			}
 			return printSharePath(opts.root, opts.rest[1])
+		case "files":
+			if len(opts.rest) != 2 {
+				return errors.New("usage: share-upload files <token>")
+			}
+			return listUploadFiles(opts.root, opts.rest[1])
 		case "revoke":
 			if len(opts.rest) != 2 {
 				return errors.New("usage: share-upload revoke <token>")

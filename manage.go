@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func purgeExpiredCLI(root, mode string, args []string) error {
@@ -77,6 +78,61 @@ func printSharePath(root, token string) error {
 	}
 	fmt.Println(filepath.Join(abs, "shares", token))
 	return nil
+}
+
+func listUploadFiles(root, token string) error {
+	if !validToken(token) {
+		return errInvalidToken
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(abs, "shares", token)
+	lock, locked, err := tryLockShare(dir, false)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return errShareBusy
+	}
+	defer unlockShare(lock)
+	meta, err := loadMeta(dir)
+	if err != nil {
+		return err
+	}
+	if meta.Mode != "upload" {
+		return errInvalidMode
+	}
+	fmt.Printf("KIND\tPATH\tSIZE\n")
+	for _, file := range meta.Files {
+		payload, err := uploadPayloadPath(dir, file)
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(dir, payload)
+		if err != nil {
+			return err
+		}
+		kind := "legacy"
+		if file.Batch != "" {
+			kind = "batch"
+		}
+		fmt.Printf("%s\t%s\t%s\n", kind, escapeTerminalPath(filepath.ToSlash(relative)), humanBytes(file.Size))
+	}
+	return nil
+}
+
+func escapeTerminalPath(value string) string {
+	var escaped strings.Builder
+	for _, r := range value {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			fmt.Fprintf(&escaped, `\u%04x`, r)
+			continue
+		}
+		escaped.WriteRune(r)
+	}
+	return escaped.String()
 }
 
 func revokeShare(root, token string) error {
@@ -189,6 +245,12 @@ func cleanupTemporary(root string) error {
 		return err
 	}
 	cutoff := time.Now().Add(-time.Hour)
+	var firstErr error
+	recordError := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -200,14 +262,13 @@ func cleanupTemporary(root string) error {
 		if _, err := os.Stat(filepath.Join(dir, "meta.json")); err == nil {
 			lock, locked, err := tryLockShare(dir, true)
 			if err != nil {
-				return err
+				recordError(err)
+				continue
 			}
 			if locked {
-				err = cleanupObjectTemps(dir, cutoff)
+				err = cleanupShareTemps(dir, cutoff)
 				unlockShare(lock)
-				if err != nil {
-					return err
-				}
+				recordError(err)
 			}
 			continue
 		}
@@ -217,7 +278,8 @@ func cleanupTemporary(root string) error {
 		}
 		lock, locked, err := tryLockShare(dir, true)
 		if err != nil {
-			return err
+			recordError(err)
+			continue
 		}
 		if !locked {
 			continue
@@ -227,12 +289,26 @@ func cleanupTemporary(root string) error {
 		}
 		unlockShare(lock)
 	}
-	return nil
+	return firstErr
+}
+
+func cleanupShareTemps(shareDir string, cutoff time.Time) error {
+	meta, err := loadMeta(shareDir)
+	if err != nil {
+		return err
+	}
+	if err := cleanupObjectTemps(shareDir, cutoff); err != nil {
+		return err
+	}
+	return cleanupBatchTemps(shareDir, meta, cutoff)
 }
 
 func cleanupObjectTemps(shareDir string, cutoff time.Time) error {
 	objectsDir := filepath.Join(shareDir, "objects")
 	entries, err := os.ReadDir(objectsDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -245,6 +321,40 @@ func cleanupObjectTemps(shareDir string, cutoff time.Time) error {
 			continue
 		}
 		_ = os.RemoveAll(filepath.Join(objectsDir, entry.Name()))
+	}
+	return nil
+}
+
+func cleanupBatchTemps(shareDir string, meta ShareMeta, cutoff time.Time) error {
+	filesRoot := filepath.Join(shareDir, "files")
+	entries, err := os.ReadDir(filesRoot)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	referenced := make(map[string]struct{})
+	for _, file := range meta.Files {
+		if file.Batch != "" {
+			referenced[file.Batch] = struct{}{}
+		}
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		temporary := strings.HasPrefix(name, ".tmp-")
+		_, inUse := referenced[name]
+		if !temporary && (!validObjectID(name) || inUse) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(filesRoot, name))
 	}
 	return nil
 }
