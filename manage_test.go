@@ -244,20 +244,21 @@ func TestListUploadFilesIncludesLegacyPaths(t *testing.T) {
 
 func captureStdout(t *testing.T, fn func() error) (string, error) {
 	t.Helper()
-	reader, writer, err := os.Pipe()
+	file, err := os.CreateTemp(t.TempDir(), "stdout-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldStdout := os.Stdout
-	os.Stdout = writer
+	os.Stdout = file
 	err = fn()
 	os.Stdout = oldStdout
-	_ = writer.Close()
+	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
+		t.Fatal(seekErr)
+	}
+	output, readErr := io.ReadAll(file)
+	_ = file.Close()
 	if err != nil {
-		_ = reader.Close()
 		return "", err
 	}
-	output, readErr := io.ReadAll(reader)
-	_ = reader.Close()
 	return string(output), readErr
 }

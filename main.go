@@ -27,9 +27,20 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) == 0 {
-		printUsage()
+	err := runCommand(args)
+	var request helpRequest
+	if errors.As(err, &request) {
+		if renderErr := renderHelp(os.Stdout, request.command); renderErr != nil {
+			return renderErr
+		}
 		return nil
+	}
+	return err
+}
+
+func runCommand(args []string) error {
+	if len(args) == 0 {
+		return renderHelp(os.Stderr, "")
 	}
 	switch args[0] {
 	case "serve":
@@ -49,37 +60,52 @@ func run(args []string) error {
 	case "cleanup":
 		return cleanupCLI(args[1:])
 	case "version", "--version":
+		if len(args) == 2 && isHelpFlag(args[1]) {
+			return renderHelp(os.Stdout, "version")
+		}
 		if len(args) != 1 {
 			return errors.New("usage: fileshare version")
 		}
 		fmt.Printf("fileshare %s\n", productVersion)
 		return nil
-	case "help", "-h", "--help":
-		printUsage()
-		return nil
+	case "help":
+		return helpCommand(args[1:])
+	case "-h", "--help", "-help":
+		if len(args) != 1 {
+			return errors.New("usage: fileshare --help")
+		}
+		return renderHelp(os.Stdout, "")
 	default:
-		return fmt.Errorf("unknown command %q", args[0])
+		return fmt.Errorf("unknown command %q; run 'fileshare --help'", args[0])
 	}
 }
 
-func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: fileshare <serve|download|upload|list|path|revoke|purge-expired|cleanup|version>")
-	fmt.Fprintln(os.Stderr, "       fileshare --version")
-	fmt.Fprintln(os.Stderr, "download/upload root and URL: --root DIR --base-url URL, or FILESHARE_<MODE>_ROOT and FILESHARE_<MODE>_BASE_URL")
+type serveFlagSet struct {
+	fs   *flag.FlagSet
+	mode *string
+	root *string
+	addr *string
+}
+
+func newServeFlagSet() *serveFlagSet {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	return &serveFlagSet{
+		fs:   fs,
+		mode: fs.String("mode", "download", "service mode: download or upload"),
+		root: fs.String("root", "", "data directory (required)"),
+		addr: fs.String("addr", ":8080", "listen address"),
+	}
 }
 
 func serveCommand(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	mode := fs.String("mode", "download", "download or upload")
-	root := fs.String("root", "", "data root")
-	addr := fs.String("addr", ":8080", "listen address")
-	if err := fs.Parse(args); err != nil {
+	flags := newServeFlagSet()
+	if err := parseCommandFlags(flags.fs, args, "serve"); err != nil {
 		return err
 	}
-	if *root == "" {
+	if *flags.root == "" {
 		return errors.New("--root is required")
 	}
-	store, err := NewStore(*root, *mode)
+	store, err := NewStore(*flags.root, *flags.mode)
 	if err != nil {
 		return err
 	}
@@ -90,7 +116,7 @@ func serveCommand(args []string) error {
 	go server.janitorLoop()
 
 	httpServer := &http.Server{
-		Addr:              *addr,
+		Addr:              *flags.addr,
 		Handler:           server,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,

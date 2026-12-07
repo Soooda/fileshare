@@ -23,6 +23,89 @@ type globalOptions struct {
 	rest    []string
 }
 
+type downloadFlagSet struct {
+	fs       *flag.FlagSet
+	ttl      *string
+	maxTotal *string
+}
+
+type uploadFlagSet struct {
+	fs       *flag.FlagSet
+	ttl      *string
+	maxFile  *string
+	maxFiles *int
+	maxTotal *string
+	minFree  *string
+}
+
+type modeRootFlagSet struct {
+	fs   *flag.FlagSet
+	mode *string
+	root *string
+}
+
+type purgeCLIFlagSet struct {
+	fs             *flag.FlagSet
+	mode           *string
+	root           *string
+	includeRevoked *bool
+	apply          *bool
+}
+
+type cleanupFlagSet struct {
+	fs   *flag.FlagSet
+	root *string
+}
+
+func newDownloadFlagSet() *downloadFlagSet {
+	fs := flag.NewFlagSet("share-download", flag.ContinueOnError)
+	return &downloadFlagSet{
+		fs:       fs,
+		ttl:      fs.String("ttl", "24h", "share lifetime"),
+		maxTotal: fs.String("max-total-size", "", "maximum total size"),
+	}
+}
+
+func newUploadFlagSet() *uploadFlagSet {
+	fs := flag.NewFlagSet("share-upload", flag.ContinueOnError)
+	return &uploadFlagSet{
+		fs:       fs,
+		ttl:      fs.String("ttl", "24h", "share lifetime"),
+		maxFile:  fs.String("max-file-size", "1GiB", "maximum size per file"),
+		maxFiles: fs.Int("max-files", defaultMaxFiles, "maximum file count"),
+		maxTotal: fs.String("max-total-size", "10GiB", "maximum total size"),
+		minFree:  fs.String("min-free", "20GiB", "free-space reserve (0 disables)"),
+	}
+}
+
+func newModeRootFlagSet(name, defaultMode string) *modeRootFlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	return &modeRootFlagSet{
+		fs:   fs,
+		mode: fs.String("mode", defaultMode, "share mode: download or upload"),
+		root: fs.String("root", "", "data directory (defaults to the mode environment or portable path)"),
+	}
+}
+
+func newPurgeCLIFlagSet() *purgeCLIFlagSet {
+	fs := flag.NewFlagSet("purge-expired", flag.ContinueOnError)
+	return &purgeCLIFlagSet{
+		fs:             fs,
+		mode:           fs.String("mode", "upload", "share mode: download or upload"),
+		root:           fs.String("root", "", "data directory (defaults to the mode environment or portable path)"),
+		includeRevoked: fs.Bool("include-revoked", false, "include non-expired revoked shares"),
+		apply:          fs.Bool("apply", false, "permanently delete eligible shares"),
+	}
+}
+
+func newCleanupFlagSet() *cleanupFlagSet {
+	fs := flag.NewFlagSet("cleanup", flag.ContinueOnError)
+	return &cleanupFlagSet{
+		fs:   fs,
+		root: fs.String("root", "", "data directory (required)"),
+	}
+}
+
 func resolveCLIConfig(mode string) (cliConfig, error) {
 	root, err := resolveRoot(mode)
 	if err != nil {
@@ -158,6 +241,9 @@ func (opts *globalOptions) ensureBaseURL(mode string) error {
 }
 
 func downloadCLI(args []string) error {
+	if request, ok := creationHelpRequest(args, "download"); ok {
+		return request
+	}
 	opts, err := parseGlobalOptions(args, "download")
 	if err != nil {
 		return err
@@ -165,10 +251,13 @@ func downloadCLI(args []string) error {
 	if len(opts.rest) > 0 {
 		switch opts.rest[0] {
 		case "list":
+			if len(opts.rest) != 1 {
+				return errors.New("usage: share-download list")
+			}
 			return listShares(opts.root, "download")
 		case "revoke":
 			if len(opts.rest) != 2 {
-				return errors.New("usage: share-download revoke <token>")
+				return errors.New("usage: share-download revoke TOKEN")
 			}
 			return revokeShare(opts.root, opts.rest[1])
 		case "purge-expired":
@@ -182,6 +271,9 @@ func downloadCLI(args []string) error {
 }
 
 func uploadCLI(args []string) error {
+	if request, ok := creationHelpRequest(args, "upload"); ok {
+		return request
+	}
 	opts, err := parseGlobalOptions(args, "upload")
 	if err != nil {
 		return err
@@ -189,20 +281,23 @@ func uploadCLI(args []string) error {
 	if len(opts.rest) > 0 {
 		switch opts.rest[0] {
 		case "list":
+			if len(opts.rest) != 1 {
+				return errors.New("usage: share-upload list")
+			}
 			return listShares(opts.root, "upload")
 		case "path":
 			if len(opts.rest) != 2 {
-				return errors.New("usage: share-upload path <token>")
+				return errors.New("usage: share-upload path TOKEN")
 			}
 			return printSharePath(opts.root, opts.rest[1])
 		case "files":
 			if len(opts.rest) != 2 {
-				return errors.New("usage: share-upload files <token>")
+				return errors.New("usage: share-upload files TOKEN")
 			}
 			return listUploadFiles(opts.root, opts.rest[1])
 		case "revoke":
 			if len(opts.rest) != 2 {
-				return errors.New("usage: share-upload revoke <token>")
+				return errors.New("usage: share-upload revoke TOKEN")
 			}
 			return revokeShare(opts.root, opts.rest[1])
 		case "purge-expired":
@@ -216,171 +311,153 @@ func uploadCLI(args []string) error {
 }
 
 func createDownloadCLI(opts globalOptions) error {
-	fs := flag.NewFlagSet("share-download", flag.ContinueOnError)
-	ttlValue := fs.String("ttl", "24h", "share lifetime")
-	maxTotalValue := fs.String("max-total-size", "", "optional maximum total size")
-	if err := fs.Parse(opts.rest); err != nil {
+	flags := newDownloadFlagSet()
+	if err := parseCommandFlags(flags.fs, opts.rest, "download"); err != nil {
 		return err
 	}
-	paths := fs.Args()
+	paths := flags.fs.Args()
 	if len(paths) == 0 {
-		return errors.New("usage: share-download [--root DIR] [--base-url URL] [--ttl 24h] [--max-total-size SIZE] file-or-directory...")
+		return errors.New("usage: share-download [--root DIR] [--base-url URL] [--ttl DURATION] [--max-total-size SIZE] FILE_OR_DIR...")
 	}
-	ttl, err := parseTTL(*ttlValue)
+	ttl, err := parseTTL(*flags.ttl)
 	if err != nil {
 		return err
 	}
 	var maxTotal int64
-	if *maxTotalValue != "" {
-		maxTotal, err = parseSize(*maxTotalValue)
+	if *flags.maxTotal != "" {
+		maxTotal, err = parseSize(*flags.maxTotal)
 		if err != nil {
 			return err
 		}
 	}
-	url, err := createDownloadShare(opts.root, opts.baseURL, ttl, maxTotal, paths)
+	shareURL, err := createDownloadShare(opts.root, opts.baseURL, ttl, maxTotal, paths)
 	if err != nil {
 		return err
 	}
-	fmt.Println(url)
+	fmt.Println(shareURL)
 	return nil
 }
 
 func createUploadCLI(opts globalOptions) error {
-	fs := flag.NewFlagSet("share-upload", flag.ContinueOnError)
-	ttlValue := fs.String("ttl", "24h", "share lifetime")
-	maxFileValue := fs.String("max-file-size", "1GiB", "maximum size per file")
-	maxFiles := fs.Int("max-files", defaultMaxFiles, "maximum files per share")
-	maxTotalValue := fs.String("max-total-size", "10GiB", "maximum total size per share")
-	minFreeValue := fs.String("min-free", "20GiB", "free space reserve")
-	if err := fs.Parse(opts.rest); err != nil {
+	flags := newUploadFlagSet()
+	if err := parseCommandFlags(flags.fs, opts.rest, "upload"); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
-		return errors.New("usage: share-upload [--root DIR] [--base-url URL] [--ttl 24h] [--max-file-size 1GiB] [--max-files 100] [--max-total-size 10GiB] [--min-free 20GiB]")
+	if flags.fs.NArg() != 0 {
+		return errors.New("usage: share-upload [--root DIR] [--base-url URL] [--ttl DURATION] [--max-file-size SIZE] [--max-files COUNT] [--max-total-size SIZE] [--min-free SIZE]")
 	}
-	ttl, err := parseTTL(*ttlValue)
+	ttl, err := parseTTL(*flags.ttl)
 	if err != nil {
 		return err
 	}
-	maxFile, err := parseSize(*maxFileValue)
+	maxFile, err := parseSize(*flags.maxFile)
 	if err != nil {
 		return err
 	}
-	maxTotal, err := parseSize(*maxTotalValue)
+	maxTotal, err := parseSize(*flags.maxTotal)
 	if err != nil {
 		return err
 	}
-	minFree, err := parseSize(*minFreeValue)
-	if *minFreeValue == "0" {
+	minFree, err := parseSize(*flags.minFree)
+	if *flags.minFree == "0" {
 		minFree, err = 0, nil
 	}
 	if err != nil {
 		return err
 	}
-	if *maxFiles <= 0 || *maxFiles > maxShareFiles {
+	if *flags.maxFiles <= 0 || *flags.maxFiles > maxShareFiles {
 		return fmt.Errorf("--max-files must be between 1 and %d", maxShareFiles)
 	}
 	if maxFile > maxTotal {
 		return errors.New("--max-file-size cannot exceed --max-total-size")
 	}
-	url, err := createUploadShare(opts.root, opts.baseURL, ttl, maxFile, *maxFiles, maxTotal, minFree)
+	shareURL, err := createUploadShare(opts.root, opts.baseURL, ttl, maxFile, *flags.maxFiles, maxTotal, minFree)
 	if err != nil {
 		return err
 	}
-	fmt.Println(url)
+	fmt.Println(shareURL)
 	return nil
 }
 
 func listCLI(args []string) error {
-	fs := flag.NewFlagSet("list", flag.ContinueOnError)
-	mode := fs.String("mode", "download", "download or upload")
-	root := fs.String("root", "", "data root")
-	if err := fs.Parse(args); err != nil {
+	flags := newModeRootFlagSet("list", "download")
+	if err := parseCommandFlags(flags.fs, args, "list"); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
+	if flags.fs.NArg() != 0 {
 		return errors.New("usage: fileshare list [--mode download|upload] [--root DIR]")
 	}
-	if *root == "" {
-		resolved, err := resolveRoot(*mode)
+	if *flags.root == "" {
+		resolved, err := resolveRoot(*flags.mode)
 		if err != nil {
 			return err
 		}
-		*root = resolved
+		*flags.root = resolved
 	}
-	return listShares(*root, *mode)
+	return listShares(*flags.root, *flags.mode)
 }
 
 func pathCLI(args []string) error {
-	fs := flag.NewFlagSet("path", flag.ContinueOnError)
-	mode := fs.String("mode", "upload", "download or upload")
-	root := fs.String("root", "", "data root")
-	if err := fs.Parse(args); err != nil {
+	flags := newModeRootFlagSet("path", "upload")
+	if err := parseCommandFlags(flags.fs, args, "path"); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
-		return errors.New("usage: fileshare path [--mode download|upload] [--root DIR] <token>")
+	if flags.fs.NArg() != 1 {
+		return errors.New("usage: fileshare path [--mode download|upload] [--root DIR] TOKEN")
 	}
-	if *root == "" {
-		resolved, err := resolveRoot(*mode)
+	if *flags.root == "" {
+		resolved, err := resolveRoot(*flags.mode)
 		if err != nil {
 			return err
 		}
-		*root = resolved
+		*flags.root = resolved
 	}
-	return printSharePath(*root, fs.Arg(0))
+	return printSharePath(*flags.root, flags.fs.Arg(0))
 }
 
 func revokeCLI(args []string) error {
-	fs := flag.NewFlagSet("revoke", flag.ContinueOnError)
-	mode := fs.String("mode", "upload", "download or upload")
-	root := fs.String("root", "", "data root")
-	if err := fs.Parse(args); err != nil {
+	flags := newModeRootFlagSet("revoke", "upload")
+	if err := parseCommandFlags(flags.fs, args, "revoke"); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
-		return errors.New("usage: fileshare revoke [--mode download|upload] [--root DIR] <token>")
+	if flags.fs.NArg() != 1 {
+		return errors.New("usage: fileshare revoke [--mode download|upload] [--root DIR] TOKEN")
 	}
-	if *root == "" {
-		resolved, err := resolveRoot(*mode)
+	if *flags.root == "" {
+		resolved, err := resolveRoot(*flags.mode)
 		if err != nil {
 			return err
 		}
-		*root = resolved
+		*flags.root = resolved
 	}
-	return revokeShare(*root, fs.Arg(0))
+	return revokeShare(*flags.root, flags.fs.Arg(0))
 }
 
 func purgeCLI(args []string) error {
-	fs := flag.NewFlagSet("purge-expired", flag.ContinueOnError)
-	mode := fs.String("mode", "upload", "download or upload")
-	root := fs.String("root", "", "data root")
-	includeRevoked := fs.Bool("include-revoked", false, "include revoked shares")
-	apply := fs.Bool("apply", false, "permanently delete eligible shares")
-	if err := fs.Parse(args); err != nil {
+	flags := newPurgeCLIFlagSet()
+	if err := parseCommandFlags(flags.fs, args, "purge-expired"); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
+	if flags.fs.NArg() != 0 {
 		return errors.New("usage: fileshare purge-expired [--mode download|upload] [--root DIR] [--include-revoked] [--apply]")
 	}
-	if *root == "" {
-		resolved, err := resolveRoot(*mode)
+	if *flags.root == "" {
+		resolved, err := resolveRoot(*flags.mode)
 		if err != nil {
 			return err
 		}
-		*root = resolved
+		*flags.root = resolved
 	}
-	return purgeExpired(*root, *mode, *includeRevoked, *apply)
+	return purgeExpired(*flags.root, *flags.mode, *flags.includeRevoked, *flags.apply)
 }
 
 func cleanupCLI(args []string) error {
-	fs := flag.NewFlagSet("cleanup", flag.ContinueOnError)
-	root := fs.String("root", "", "data root")
-	if err := fs.Parse(args); err != nil {
+	flags := newCleanupFlagSet()
+	if err := parseCommandFlags(flags.fs, args, "cleanup"); err != nil {
 		return err
 	}
-	if *root == "" || fs.NArg() != 0 {
-		return errors.New("usage: fileshare cleanup --root <data-root>")
+	if *flags.root == "" || flags.fs.NArg() != 0 {
+		return errors.New("usage: fileshare cleanup --root DIR")
 	}
-	return cleanupTemporary(*root)
+	return cleanupTemporary(*flags.root)
 }

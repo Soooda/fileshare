@@ -51,12 +51,9 @@ grep -F " ${ASSET}" SHA256SUMS > "${ASSET}.sha256"
 sha256sum -c "${ASSET}.sha256"
 tar -xzf "${ASSET}"
 sudo install -m 0755 fileshare /usr/local/bin/fileshare
-
-install -m 0755 bin/share-download "$HOME/.local/bin/share-download"
-install -m 0755 bin/share-upload "$HOME/.local/bin/share-upload"
 ```
 
-Ensure `/usr/local/bin` is on `PATH`. The wrappers invoke `fileshare` from `PATH`.
+Ensure `/usr/local/bin` is on `PATH`. The current `v0.2.0` archive contains the binary and license; archives built by the updated workflow will also include `man/fileshare.1`. The `share-download` and `share-upload` wrappers are installed from source only.
 
 ### From source
 
@@ -75,7 +72,30 @@ fileshare version
 fileshare --version
 ```
 
-Both commands print the product version. Current source builds report `v0.2.0`; the project remains pre-1.0. These commands are new on `main` and will first appear in the next tagged release. See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/roadmap.md](docs/roadmap.md) for the v1.0.0 readiness checklist.
+Both commands print the product version. Current source builds report `v0.3.0`; the latest tagged release is `v0.2.0`. See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/roadmap.md](docs/roadmap.md) for the v1.0.0 readiness checklist.
+
+## Help and man page
+
+```bash
+fileshare --help
+fileshare -h
+fileshare help
+fileshare help upload
+fileshare help upload files
+fileshare upload --help
+share-upload files -h
+```
+
+Explicit help is written to standard output. Running `fileshare` without arguments keeps the historical behavior of writing root help to standard error. Help uses automatic terminal color; `NO_COLOR`, `CLICOLOR=0`, and `TERM=dumb` disable it, while `FILESHARE_COLOR=auto|always|never` selects the policy.
+
+The complete generated reference is in [docs/cli.md](docs/cli.md). A generated man page is available in the repository and release archives:
+
+```bash
+man ./man/fileshare.1
+# After installing a future archive that includes the man page:
+sudo install -Dm0644 man/fileshare.1 /usr/local/share/man/man1/fileshare.1
+man fileshare
+```
 
 ## Create links
 
@@ -190,6 +210,12 @@ go vet ./...
 go build ./...
 go test -race ./...
 git diff --check
+```
+
+After changing the help registry, regenerate the checked-in CLI reference and man page:
+
+```bash
+UPDATE_CLI_DOC=1 go test ./... -run TestCLIDocumentation
 ```
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the direct-to-`main` workflow and versioning rules.

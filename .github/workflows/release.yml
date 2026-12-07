@@ -24,12 +24,13 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist
-          mkdir -p dist
+          mkdir -p dist/man
           cp LICENSE dist/LICENSE
+          cp man/fileshare.1 dist/man/fileshare.1
           for arch in amd64 arm64; do
             GOOS=linux GOARCH="$arch" CGO_ENABLED=0 \
               go build -trimpath -ldflags="-s -w" -o dist/fileshare .
-            tar -C dist -czf "dist/fileshare_${GITHUB_REF_NAME}_linux_${arch}.tar.gz" fileshare LICENSE
+            tar -C dist -czf "dist/fileshare_${GITHUB_REF_NAME}_linux_${arch}.tar.gz" fileshare LICENSE man/fileshare.1
             rm dist/fileshare
           done
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)

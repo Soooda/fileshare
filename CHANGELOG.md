@@ -8,13 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Comprehensive `--help`, `-h`, and `fileshare help <command> [<subcommand>]` output with precise options, defaults, constraints, and examples.
+- Generated CLI reference and `man/fileshare.1` page.
+- Automatic terminal syntax highlighting with `FILESHARE_COLOR`, `NO_COLOR`, `CLICOLOR`, and `TERM` support.
 - `fileshare version` and `fileshare --version`.
 - Direct-to-`main` contribution and version-bump policy.
 - v1.0.0 readiness roadmap.
 
+### Changed
+
+- Source version advanced to `v0.3.0`; no tag or release was created.
+- Release archives now include the generated man page.
+
 ### Fixed
 
 - Corrected the deployment install example to the current `v0.2.0` release.
+- Command help now exits successfully, avoids configuration side effects, and no longer leaks `flag: help requested`.
+- Nested `download list` and `upload list` reject unexpected trailing arguments instead of ignoring them.
 
 ## [0.2.0] - 2026-12-08
 

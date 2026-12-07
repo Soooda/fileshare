@@ -1,3 +1,3 @@
 package main
 
-const productVersion = "v0.2.0"
+const productVersion = "v0.3.0"

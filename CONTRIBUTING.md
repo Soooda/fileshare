@@ -37,6 +37,16 @@ git diff --check
 
 Add tests for behavior changes, especially security-sensitive paths such as token validation, path handling, upload limits, expiration, revocation, and cleanup.
 
+## CLI help maintenance
+
+Command help, `docs/cli.md`, and `man/fileshare.1` are generated from the registry in `help.go`. When changing commands, flags, defaults, environment variables, or examples, update the registry and regenerate both checked-in artifacts:
+
+```bash
+UPDATE_CLI_DOC=1 go test ./... -run TestCLIDocumentation
+```
+
+Do not edit generated documentation manually. Keep help tests passing for every command and nested subcommand.
+
 ## Versioning
 
 Product versions follow [Semantic Versioning](https://semver.org/):

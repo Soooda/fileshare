@@ -23,7 +23,7 @@ tar -xzf "${ASSET}"
 sudo install -m 0755 fileshare /usr/local/bin/fileshare
 ```
 
-The release archives are static Linux binaries and include the AGPL-3.0 license. Current source builds can be verified with `fileshare version`; this command is new on `main` and will first appear in the next tagged release.
+The current `v0.2.0` archive contains the static binary and AGPL-3.0 license. Archives built by the updated workflow will also include `man/fileshare.1`. Verify the installed version with `fileshare version`.
 
 ## Build from source
 

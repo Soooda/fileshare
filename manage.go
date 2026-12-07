@@ -12,17 +12,31 @@ import (
 	"unicode"
 )
 
-func purgeExpiredCLI(root, mode string, args []string) error {
+type purgeFlagSet struct {
+	fs             *flag.FlagSet
+	includeRevoked *bool
+	apply          *bool
+}
+
+func newPurgeFlagSet() *purgeFlagSet {
 	fs := flag.NewFlagSet("purge-expired", flag.ContinueOnError)
-	includeRevoked := fs.Bool("include-revoked", false, "include revoked shares")
-	apply := fs.Bool("apply", false, "permanently delete eligible shares")
-	if err := fs.Parse(args); err != nil {
+	return &purgeFlagSet{
+		fs:             fs,
+		includeRevoked: fs.Bool("include-revoked", false, "include non-expired revoked shares"),
+		apply:          fs.Bool("apply", false, "permanently delete eligible shares"),
+	}
+}
+
+func purgeExpiredCLI(root, mode string, args []string) error {
+	flags := newPurgeFlagSet()
+	command := mode + " purge-expired"
+	if err := parseCommandFlags(flags.fs, args, command); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
+	if flags.fs.NArg() != 0 {
 		return errors.New("usage: purge-expired [--include-revoked] [--apply]")
 	}
-	return purgeExpired(root, mode, *includeRevoked, *apply)
+	return purgeExpired(root, mode, *flags.includeRevoked, *flags.apply)
 }
 
 func listShares(root, mode string) error {

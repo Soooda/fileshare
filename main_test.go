@@ -27,16 +27,27 @@ func TestVersionCommandsRejectExtraArguments(t *testing.T) {
 	}
 }
 
-func TestHelpIncludesVersionCommands(t *testing.T) {
-	for _, args := range [][]string{nil, {"help"}, {"--help"}} {
-		output, err := captureStderr(t, func() error { return run(args) })
+func TestRootHelpStreams(t *testing.T) {
+	stdout, stderr, err := captureOutputStreams(t, func() error { return run(nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != "" {
+		t.Fatalf("no-argument help wrote to stdout: %s", stdout)
+	}
+	if !strings.Contains(stderr, "fileshare serve") || !strings.Contains(stderr, "fileshare version") {
+		t.Fatalf("no-argument help missing commands: %s", stderr)
+	}
+	for _, command := range []string{"help", "--help", "-h", "-help"} {
+		stdout, stderr, err := captureOutputStreams(t, func() error { return run([]string{command}) })
 		if err != nil {
-			t.Fatalf("run(%v): %v", args, err)
+			t.Fatalf("run(%q): %v", command, err)
 		}
-		for _, want := range []string{"cleanup|version", "fileshare --version"} {
-			if !strings.Contains(output, want) {
-				t.Fatalf("help output missing %q: %s", want, output)
-			}
+		if stderr != "" {
+			t.Fatalf("run(%q) wrote explicit help to stderr: %s", command, stderr)
+		}
+		if !strings.Contains(stdout, "fileshare serve") || !strings.Contains(stdout, "fileshare help") {
+			t.Fatalf("run(%q) output missing commands: %s", command, stdout)
 		}
 	}
 }
@@ -47,22 +58,35 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
-func captureStderr(t *testing.T, fn func() error) (string, error) {
+func captureOutputStreams(t *testing.T, fn func() error) (string, string, error) {
 	t.Helper()
-	reader, writer, err := os.Pipe()
+	stdoutFile, err := os.CreateTemp(t.TempDir(), "stdout-*")
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldStderr := os.Stderr
-	os.Stderr = writer
-	err = fn()
-	os.Stderr = oldStderr
-	_ = writer.Close()
+	stderrFile, err := os.CreateTemp(t.TempDir(), "stderr-*")
 	if err != nil {
-		_ = reader.Close()
-		return "", err
+		t.Fatal(err)
 	}
-	output, readErr := io.ReadAll(reader)
-	_ = reader.Close()
-	return string(output), readErr
+	oldStdout, oldStderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = stdoutFile, stderrFile
+	err = fn()
+	os.Stdout, os.Stderr = oldStdout, oldStderr
+	if _, seekErr := stdoutFile.Seek(0, io.SeekStart); seekErr != nil {
+		t.Fatal(seekErr)
+	}
+	if _, seekErr := stderrFile.Seek(0, io.SeekStart); seekErr != nil {
+		t.Fatal(seekErr)
+	}
+	stdout, stdoutErr := io.ReadAll(stdoutFile)
+	stderr, stderrErr := io.ReadAll(stderrFile)
+	_ = stdoutFile.Close()
+	_ = stderrFile.Close()
+	if err != nil {
+		return "", "", err
+	}
+	if stdoutErr != nil {
+		return "", "", stdoutErr
+	}
+	return string(stdout), string(stderr), stderrErr
 }

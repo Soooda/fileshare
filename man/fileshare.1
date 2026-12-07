@@ -1,0 +1,868 @@
+.TH FILESHARE 1 "" "fileshare v0.3.0" "User Commands"
+.SH NAME
+fileshare \- credential-free private file sharing
+.SH SYNOPSIS
+.nf
+fileshare <command> [options]
+fileshare help <command> [<subcommand>]
+fileshare \-\-help
+.fi
+.SH DESCRIPTION
+.PP
+Create private download links or upload\-only collection pages with cryptographically random capability URLs.
+.SH COMMANDS
+.TP
+.B serve
+Run a private download or upload service
+.TP
+.B download
+Create a private download share
+.TP
+.B upload
+Create a private upload\-only share
+.TP
+.B list
+List local shares
+.TP
+.B path
+Print the local directory for a share
+.TP
+.B revoke
+Revoke a share while retaining its data
+.TP
+.B purge\-expired
+Preview or permanently purge eligible shares
+.TP
+.B cleanup
+Remove stale temporary and incomplete upload data
+.TP
+.B version
+Print the product version (v0.3.0)
+.TP
+.B help
+Show root or command\-specific help
+.SH "COMMAND DETAILS"
+.SS "fileshare serve"
+Run a private download or upload service
+.PP
+Start the HTTP service in the foreground. Download and upload modes must use separate data roots.
+.PP
+.B Usage:
+.nf
+fileshare serve [\-\-mode download|upload] \-\-root DIR [\-\-addr ADDR]
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-addr ADDR
+listen address (default: :8080)
+.TP
+.B \-\-mode MODE
+service mode: download or upload (default: download)
+.TP
+.B \-\-root DIR
+data directory (required)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Examples:
+Serve download shares locally:
+.nf
+fileshare serve \-\-mode download \-\-root ./data/downloads \-\-addr 127.0.0.1:8080
+.fi
+Serve upload shares behind a private listener:
+.nf
+fileshare serve \-\-mode upload \-\-root ./data/uploads \-\-addr 127.0.0.1:8081
+.fi
+.PP
+.B Notes:
+.IP "" 2
+\-\-root is required and is not resolved from the mode environment variable.
+.IP "" 2
+The default listen address :8080 binds all interfaces; prefer 127.0.0.1 for local or proxied deployments.
+.IP "" 2
+GET /healthz returns ok. There is no built\-in TLS; use a TLS reverse proxy for non\-local deployments.
+.SS "fileshare download"
+Create a private download share
+.PP
+Copy one or more files or directory trees into a new download share and print its capability URL.
+.PP
+Directories are collected recursively. Symlinks and special files are rejected.
+.PP
+.B Usage:
+.nf
+fileshare download [\-\-root DIR] [\-\-base\-url URL] [\-\-ttl DURATION] [\-\-max\-total\-size SIZE] FILE_OR_DIR...
+share\-download [\-\-root DIR] [\-\-base\-url URL] [\-\-ttl DURATION] [\-\-max\-total\-size SIZE] FILE_OR_DIR...
+.fi
+.PP
+.B Commands:
+.TP
+.B download list
+List local download shares
+.TP
+.B download revoke
+Revoke a download share while retaining its data
+.TP
+.B download purge\-expired
+Preview or permanently purge eligible download shares
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_DOWNLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-\-base\-url URL
+public base URL; defaults to FILESHARE_DOWNLOAD_BASE_URL, then http://localhost:8080
+.TP
+.B \-\-max\-total\-size SIZE
+maximum total size (default: unlimited)
+.TP
+.B \-\-ttl DURATION
+share lifetime (default: 24h)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+One or more regular files or directories.
+.IP "" 2
+A maximum of 10,000 files may be included in one share.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT
+.IP "" 2
+FILESHARE_DOWNLOAD_BASE_URL
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Share a single file:
+.nf
+share\-download ./report.pdf
+.fi
+Share a directory for two days:
+.nf
+fileshare download \-\-ttl 2d ./photos
+.fi
+Set an explicit root and public URL:
+.nf
+share\-download \-\-root ./data/downloads \-\-base\-url https://download.example.test ./report.pdf
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Files are copied before the URL is returned. The URL is a bearer secret.
+.IP "" 2
+TTL accepts positive Go durations such as 90m or 1h30m, or compact values such as 2d and 1w.
+.IP "" 2
+Sizes accept decimal or binary units such as 500MB or 5GiB; a missing unit means bytes.
+.IP "" 2
+A file named list, revoke, or purge\-expired can be passed as ./list, ./revoke, or ./purge\-expired.
+.SS "fileshare download list"
+List local download shares
+.PP
+.B Usage:
+.nf
+fileshare download [\-\-root DIR] list
+share\-download [\-\-root DIR] list
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_DOWNLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+List download shares:
+.nf
+share\-download list
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Output is TSV with TOKEN, STATE, EXPIRES, FILES, and SIZE columns.
+.IP "" 2
+States include active, expired, revoked, busy, and invalid. \-\-base\-url is not used.
+.SS "fileshare download revoke"
+Revoke a download share while retaining its data
+.PP
+.B Usage:
+.nf
+fileshare download [\-\-root DIR] revoke TOKEN
+share\-download [\-\-root DIR] revoke TOKEN
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_DOWNLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+TOKEN is the 43\-character capability token from a download URL.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Revoke a download share:
+.nf
+share\-download revoke "$TOKEN"
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Revocation disables access immediately but retains all data. Repeating it is harmless.
+.IP "" 2
+\-\-base\-url is not used.
+.SS "fileshare download purge\-expired"
+Preview or permanently purge eligible download shares
+.PP
+.B Usage:
+.nf
+fileshare download [\-\-root DIR] purge\-expired [\-\-include\-revoked] [\-\-apply]
+share\-download [\-\-root DIR] purge\-expired [\-\-include\-revoked] [\-\-apply]
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_DOWNLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-\-apply
+permanently delete eligible shares (default: false)
+.TP
+.B \-\-include\-revoked
+include non\-expired revoked shares (default: false)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Preview expired download shares:
+.nf
+share\-download purge\-expired
+.fi
+Permanently delete expired and revoked download shares:
+.nf
+share\-download purge\-expired \-\-include\-revoked \-\-apply
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Dry run by default. Expired shares are eligible; \-\-include\-revoked also includes non\-expired revoked shares.
+.IP "" 2
+\-\-apply permanently deletes eligible shares. \-\-base\-url is not used.
+.SS "fileshare upload"
+Create a private upload\-only share
+.PP
+Create a collection page that accepts files but exposes no listing, preview, download, deletion, or management routes.
+.PP
+.B Usage:
+.nf
+fileshare upload [\-\-root DIR] [\-\-base\-url URL] [\-\-ttl DURATION] [\-\-max\-file\-size SIZE] [\-\-max\-files COUNT] [\-\-max\-total\-size SIZE] [\-\-min\-free SIZE]
+share\-upload [\-\-root DIR] [\-\-base\-url URL] [\-\-ttl DURATION] [\-\-max\-file\-size SIZE] [\-\-max\-files COUNT] [\-\-max\-total\-size SIZE] [\-\-min\-free SIZE]
+.fi
+.PP
+.B Commands:
+.TP
+.B upload list
+List local upload shares
+.TP
+.B upload path
+Print the local directory for an upload share
+.TP
+.B upload files
+List retained payloads inside an upload share
+.TP
+.B upload revoke
+Revoke an upload share while retaining its data
+.TP
+.B upload purge\-expired
+Preview or permanently purge eligible upload shares
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_UPLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-\-base\-url URL
+public base URL; defaults to FILESHARE_UPLOAD_BASE_URL, then http://localhost:8080
+.TP
+.B \-\-max\-file\-size SIZE
+maximum size per file (default: 1GiB)
+.TP
+.B \-\-max\-files COUNT
+maximum file count (default: 100)
+.TP
+.B \-\-max\-total\-size SIZE
+maximum total size (default: 10GiB)
+.TP
+.B \-\-min\-free SIZE
+free\-space reserve (0 disables) (default: 20GiB)
+.TP
+.B \-\-ttl DURATION
+share lifetime (default: 24h)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_UPLOAD_ROOT
+.IP "" 2
+FILESHARE_UPLOAD_BASE_URL
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Create an upload\-only share:
+.nf
+share\-upload
+.fi
+Allow larger files for two days:
+.nf
+share\-upload \-\-ttl 2d \-\-max\-file\-size 5GiB
+.fi
+Set an explicit root and public URL:
+.nf
+fileshare upload \-\-root ./data/uploads \-\-base\-url https://upload.example.test
+.fi
+.PP
+.B Notes:
+.IP "" 2
+No positional arguments are accepted. Running without options creates an upload share.
+.IP "" 2
+\-\-max\-files must be between 1 and 10,000. \-\-max\-file\-size cannot exceed \-\-max\-total\-size.
+.IP "" 2
+Exactly \-\-min\-free 0 disables the free\-space reserve for the link.
+.IP "" 2
+TTL and size syntax match the download command. The printed URL is a bearer secret.
+.SS "fileshare upload list"
+List local upload shares
+.PP
+.B Usage:
+.nf
+fileshare upload [\-\-root DIR] list
+share\-upload [\-\-root DIR] list
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_UPLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+List upload shares:
+.nf
+share\-upload list
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Output is TSV with TOKEN, STATE, EXPIRES, FILES, and SIZE columns.
+.IP "" 2
+States include active, expired, revoked, busy, and invalid. \-\-base\-url is not used.
+.SS "fileshare upload path"
+Print the local directory for an upload share
+.PP
+.B Usage:
+.nf
+fileshare upload [\-\-root DIR] path TOKEN
+share\-upload [\-\-root DIR] path TOKEN
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_UPLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+TOKEN is the 43\-character capability token from an upload URL.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Print an upload share directory:
+.nf
+share\-upload path "$TOKEN"
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Prints the absolute share directory and works for expired or revoked shares. \-\-base\-url is not used.
+.SS "fileshare upload files"
+List retained payloads inside an upload share
+.PP
+.B Usage:
+.nf
+fileshare upload [\-\-root DIR] files TOKEN
+share\-upload [\-\-root DIR] files TOKEN
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_UPLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+TOKEN is the 43\-character capability token from an upload URL.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+List uploaded payload paths:
+.nf
+share\-upload files "$TOKEN"
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Output is TSV with KIND, PATH, and SIZE columns. KIND is batch or legacy.
+.IP "" 2
+Paths are relative to the share directory. Expired and revoked shares remain listable. \-\-base\-url is not used.
+.SS "fileshare upload revoke"
+Revoke an upload share while retaining its data
+.PP
+.B Usage:
+.nf
+fileshare upload [\-\-root DIR] revoke TOKEN
+share\-upload [\-\-root DIR] revoke TOKEN
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_UPLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+TOKEN is the 43\-character capability token from an upload URL.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Revoke an upload share:
+.nf
+share\-upload revoke "$TOKEN"
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Revocation disables access immediately but retains all data. Repeating it is harmless.
+.IP "" 2
+\-\-base\-url is not used.
+.SS "fileshare upload purge\-expired"
+Preview or permanently purge eligible upload shares
+.PP
+.B Usage:
+.nf
+fileshare upload [\-\-root DIR] purge\-expired [\-\-include\-revoked] [\-\-apply]
+share\-upload [\-\-root DIR] purge\-expired [\-\-include\-revoked] [\-\-apply]
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory; defaults to FILESHARE_UPLOAD_ROOT, then the portable XDG/HOME path
+.TP
+.B \-\-apply
+permanently delete eligible shares (default: false)
+.TP
+.B \-\-include\-revoked
+include non\-expired revoked shares (default: false)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Preview expired upload shares:
+.nf
+share\-upload purge\-expired
+.fi
+Permanently delete expired and revoked upload shares:
+.nf
+share\-upload purge\-expired \-\-include\-revoked \-\-apply
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Dry run by default. Expired shares are eligible; \-\-include\-revoked also includes non\-expired revoked shares.
+.IP "" 2
+\-\-apply permanently deletes eligible shares. \-\-base\-url is not used.
+.SS "fileshare list"
+List local shares
+.PP
+.B Usage:
+.nf
+fileshare list [\-\-mode download|upload] [\-\-root DIR]
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-mode MODE
+share mode: download or upload (default: download)
+.TP
+.B \-\-root DIR
+data directory (defaults to the mode environment or portable path)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT or FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+List upload shares:
+.nf
+fileshare list \-\-mode upload \-\-root ./data/uploads
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Output is TSV with TOKEN, STATE, EXPIRES, FILES, and SIZE columns.
+.IP "" 2
+Wrapper equivalents are share\-download list and share\-upload list.
+.SS "fileshare path"
+Print the local directory for a share
+.PP
+.B Usage:
+.nf
+fileshare path [\-\-mode download|upload] [\-\-root DIR] TOKEN
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-mode MODE
+share mode: download or upload (default: upload)
+.TP
+.B \-\-root DIR
+data directory (defaults to the mode environment or portable path)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+TOKEN is the 43\-character capability token from a share URL.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT or FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Print an upload share directory:
+.nf
+fileshare path \-\-mode upload "$TOKEN"
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Prints the absolute share directory and works for expired or revoked shares.
+.IP "" 2
+The upload\-only wrapper equivalent is share\-upload path TOKEN.
+.SS "fileshare revoke"
+Revoke a share while retaining its data
+.PP
+.B Usage:
+.nf
+fileshare revoke [\-\-mode download|upload] [\-\-root DIR] TOKEN
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-mode MODE
+share mode: download or upload (default: upload)
+.TP
+.B \-\-root DIR
+data directory (defaults to the mode environment or portable path)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+TOKEN is the 43\-character capability token from a share URL.
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT or FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Revoke a download share:
+.nf
+fileshare revoke \-\-mode download "$TOKEN"
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Revocation disables access immediately but retains all data. Repeating it is harmless.
+.IP "" 2
+Wrapper equivalents are share\-download revoke TOKEN and share\-upload revoke TOKEN.
+.SS "fileshare purge\-expired"
+Preview or permanently purge eligible shares
+.PP
+.B Usage:
+.nf
+fileshare purge\-expired [\-\-mode download|upload] [\-\-root DIR] [\-\-include\-revoked] [\-\-apply]
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-apply
+permanently delete eligible shares (default: false)
+.TP
+.B \-\-include\-revoked
+include non\-expired revoked shares (default: false)
+.TP
+.B \-\-mode MODE
+share mode: download or upload (default: upload)
+.TP
+.B \-\-root DIR
+data directory (defaults to the mode environment or portable path)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Environment:
+.IP "" 2
+FILESHARE_DOWNLOAD_ROOT or FILESHARE_UPLOAD_ROOT
+.IP "" 2
+XDG_DATA_HOME or HOME for the portable default root
+.PP
+.B Examples:
+Preview expired upload shares:
+.nf
+fileshare purge\-expired \-\-mode upload \-\-include\-revoked
+.fi
+Permanently delete eligible upload shares:
+.nf
+fileshare purge\-expired \-\-mode upload \-\-include\-revoked \-\-apply
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Dry run by default. Expired shares are eligible; \-\-include\-revoked also includes non\-expired revoked shares.
+.IP "" 2
+\-\-apply permanently deletes eligible shares.
+.IP "" 2
+Wrapper equivalents are share\-download purge\-expired and share\-upload purge\-expired.
+.SS "fileshare cleanup"
+Remove stale temporary and incomplete upload data
+.PP
+.B Usage:
+.nf
+fileshare cleanup \-\-root DIR
+.fi
+.PP
+.B Options:
+.TP
+.B \-\-root DIR
+data directory (required)
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+None.
+.PP
+.B Examples:
+Clean stale upload data:
+.nf
+fileshare cleanup \-\-root ./data/uploads
+.fi
+.PP
+.B Notes:
+.IP "" 2
+\-\-root is required. There is no \-\-mode option.
+.IP "" 2
+Removes stale objects/.tmp\-* directories, files/.tmp\-* staging trees, unreferenced batch directories, and incomplete shares after the grace period.
+.IP "" 2
+Committed shares are never removed.
+.SS "fileshare version"
+Print the product version (v0.3.0)
+.PP
+.B Usage:
+.nf
+fileshare version
+fileshare \-\-version
+.fi
+.PP
+.B Options:
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Examples:
+Show the version:
+.nf
+fileshare version
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Prints fileshare followed by the product version. Extra arguments are rejected.
+.SS "fileshare help"
+Show root or command\-specific help
+.PP
+.B Usage:
+.nf
+fileshare help [COMMAND [SUBCOMMAND]]
+fileshare \-\-help
+fileshare \-h
+.fi
+.PP
+.B Options:
+.TP
+.B \-h, \-\-help
+show this help
+.PP
+.B Operands:
+.IP "" 2
+Optional command and subcommand names.
+.PP
+.B Examples:
+Show root help:
+.nf
+fileshare help
+.fi
+Show upload creation help:
+.nf
+fileshare help upload
+.fi
+Show nested upload file\-listing help:
+.nf
+fileshare help upload files
+.fi
+.PP
+.B Notes:
+.IP "" 2
+Explicit help is written to standard output. Unknown topics and extra topics are errors.
+.IP "" 2
+Use \-\- before a filename that would otherwise be interpreted as a help flag.
+.SH OPTIONS
+.TP
+.B -h, --help
+Show root or command-specific help.
+.TP
+.B --root DIR
+Set the data directory for download or upload commands. Must precede command-specific flags, subcommands, or operands.
+.TP
+.B --base-url URL
+Set the public base URL for download or upload creation. Must precede command-specific flags, subcommands, or operands.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Disable color when present, including with an empty value.
+.TP
+.B CLICOLOR
+Set to 0 to disable color.
+.TP
+.B TERM
+Set to dumb to disable color.
+.TP
+.B FILESHARE_COLOR
+Set to auto, always, or never. Invalid values use auto.
+.TP
+.B FILESHARE_DOWNLOAD_ROOT, FILESHARE_UPLOAD_ROOT
+Override the portable data roots for the corresponding mode.
+.TP
+.B FILESHARE_DOWNLOAD_BASE_URL, FILESHARE_UPLOAD_BASE_URL
+Override the public base URL for the corresponding mode.
+.TP
+.B XDG_DATA_HOME, HOME
+Used to construct portable data roots when mode-specific roots are unset.
+.SH EXAMPLES
+Create a download share:
+.nf
+fileshare download ./report.pdf
+.fi
+Create an upload\-only share:
+.nf
+fileshare upload \-\-ttl 2d
+.fi
+Show nested command help:
+.nf
+fileshare help upload files
+.fi
+.SH NOTES
+.IP "" 2
+Share URLs are bearer secrets. Send them only to intended recipients and use HTTPS outside local development.
+.IP "" 2
+Upload pages expose no listing, preview, download, deletion, or management routes.
+.IP "" 2
+purge\-expired is a dry run unless \-\-apply is supplied.
+.IP "" 2
+Help uses automatic terminal color. Set FILESHARE_COLOR=never to disable it or FILESHARE_COLOR=always to force it.
+.SH SEE ALSO
+fileshare help, fileshare version

@@ -1,6 +1,6 @@
 # Releases
 
-Version bumps and releases are separate steps. A completed feature bumps the product version in source and the changelog, but it does not automatically create a Git tag or GitHub Release.
+Version bumps and releases are separate steps. A completed feature bumps the product version in source and the changelog, but it does not automatically create a Git tag or GitHub Release. The source version may therefore be ahead of the latest tag; installation examples should continue to use the latest published release until a new tag is intentionally pushed.
 
 Releases are created automatically when an annotated tag matching `v*` is pushed. The current workflow publishes the tag as-is; stricter SemVer, `main` ancestry, version-stamping, and artifact-validation checks are tracked in the [v1.0.0 roadmap](roadmap.md).
 
@@ -19,19 +19,19 @@ Releases are created automatically when an annotated tag matching `v*` is pushed
 3. Create an annotated version tag:
 
    ```bash
-   git tag -a v0.2.0 -m "Release v0.2.0"
-   git push origin v0.2.0
+   git tag -a v0.3.0 -m "Release v0.3.0"
+   git push origin v0.3.0
    ```
 
-3. Wait for the `Release` GitHub Actions workflow to finish.
-4. Verify the release contains:
+4. Wait for the `Release` GitHub Actions workflow to finish.
+5. Verify the release contains:
    - `fileshare_<tag>_linux_amd64.tar.gz`
    - `fileshare_<tag>_linux_arm64.tar.gz`
    - `SHA256SUMS`
-5. Download an archive and verify it before distributing it:
+6. Download an archive and verify it before distributing it:
 
    ```bash
-   VERSION=v0.2.0
+   VERSION=v0.3.0
    ARCH=arm64
    ASSET="fileshare_${VERSION}_linux_${ARCH}.tar.gz"
    BASE="https://github.com/Soooda/fileshare/releases/download/${VERSION}"
@@ -43,4 +43,4 @@ Releases are created automatically when an annotated tag matching `v*` is pushed
    tar -xzf "${ASSET}"
    ```
 
-Each archive contains the static `fileshare` binary and the AGPL-3.0 `LICENSE` file.
+New archives built by the current workflow contain the static `fileshare` binary, the AGPL-3.0 `LICENSE` file, and the generated `man/fileshare.1` page. Older archives may contain only the binary and license.

@@ -6,9 +6,18 @@
 fileshare version
 fileshare --version
 fileshare --help
+fileshare -h
+fileshare help
+fileshare help upload
+fileshare help upload files
+fileshare upload --help
 ```
 
-The version commands print the product version. They are available in current source builds and will first appear in the next tagged release. Help prints the command list to standard error.
+The version commands print the product version. Explicit help is written to standard output and exits successfully. Running `fileshare` without arguments preserves the historical behavior of writing root help to standard error.
+
+Help uses automatic terminal color. `NO_COLOR` (when present), `CLICOLOR=0`, and `TERM=dumb` disable color. `FILESHARE_COLOR=auto|always|never` selects the policy; invalid values fall back to `auto`.
+
+The complete generated command reference is in [cli.md](cli.md). The generated man page is available at `man/fileshare.1` and in release archives.
 
 ## CLI precedence
 
@@ -34,6 +43,7 @@ share-download --root /srv/fileshare/downloads list
 | Upload root | `FILESHARE_UPLOAD_ROOT` | `$XDG_DATA_HOME/fileshare/uploads` or `$HOME/.local/share/fileshare/uploads` |
 | Download base URL | `FILESHARE_DOWNLOAD_BASE_URL` | `http://localhost:8080` |
 | Upload base URL | `FILESHARE_UPLOAD_BASE_URL` | `http://localhost:8080` |
+| Help color | `FILESHARE_COLOR` | `auto` |
 
 `XDG_DATA_HOME` must be absolute. Empty or relative values fall back to `$HOME/.local/share`.
 
@@ -85,8 +95,9 @@ Defaults:
 ```bash
 share-download list
 share-upload list
-share-upload path <token>
-share-download revoke <token>
+share-upload path TOKEN
+share-upload files TOKEN
+share-download revoke TOKEN
 share-upload revoke <token>
 share-download purge-expired [--include-revoked] [--apply]
 share-upload purge-expired [--include-revoked] [--apply]
@@ -102,11 +113,11 @@ fileshare purge-expired --mode upload --root /srv/fileshare/uploads --include-re
 fileshare cleanup --root /srv/fileshare/uploads
 ```
 
-`cleanup` always requires an explicit root.
+`cleanup` always requires an explicit root and does not accept `--mode`.
 
 ## Durations
 
-Durations use a compact syntax:
+Durations accept positive Go durations such as `90m` or `1h30m`, or the compact syntax:
 
 ```text
 30m   2h   24h   2d   1w
