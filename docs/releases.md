@@ -1,11 +1,22 @@
 # Releases
 
-Releases are created automatically when a tag matching `v*` is pushed.
+Version bumps and releases are separate steps. A completed feature bumps the product version in source and the changelog, but it does not automatically create a Git tag or GitHub Release.
+
+Releases are created automatically when an annotated tag matching `v*` is pushed. The current workflow publishes the tag as-is; stricter SemVer, `main` ancestry, version-stamping, and artifact-validation checks are tracked in the [v1.0.0 roadmap](roadmap.md).
+
+## Versioning
+
+- During `0.x`, features bump MINOR and fixes bump PATCH. Breaking changes are allowed but must be documented.
+- At `1.0.0` and later, use strict SemVer: MINOR for compatible features, PATCH for compatible fixes, and MAJOR for breaking changes.
+- Update `version.go`, `CHANGELOG.md`, and affected documentation together.
+- Policy and release-tooling changes may remain under `Unreleased` until the next product version bump.
+- Product versions are independent of storage schema versions.
 
 ## Release process
 
 1. Ensure `main` is green and all intended changes are committed.
-2. Create an annotated version tag:
+2. Confirm the source version and changelog entry match the version being published.
+3. Create an annotated version tag:
 
    ```bash
    git tag -a v0.2.0 -m "Release v0.2.0"

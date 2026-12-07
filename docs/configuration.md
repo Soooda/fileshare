@@ -1,5 +1,15 @@
 # Configuration
 
+## Version and help
+
+```bash
+fileshare version
+fileshare --version
+fileshare --help
+```
+
+The version commands print the product version. They are available in current source builds and will first appear in the next tagged release. Help prints the command list to standard error.
+
 ## CLI precedence
 
 Download and upload creation commands resolve configuration in this order:

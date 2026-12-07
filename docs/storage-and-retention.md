@@ -44,6 +44,8 @@ Download and upload roots must be different in production. The CLI defaults keep
 
 Version 1 metadata remains readable. Version 2 is used for upload shares with batch trees; older binaries reject version 2 rather than silently rewriting it. A version 1 upload share upgrades only after its first successful version 2 upload.
 
+Product release versions and storage schema versions are independent. A product version bump does not change the metadata schema, and a schema change must document its own compatibility and rollback requirements.
+
 Metadata is written with a temporary file, synchronized, and atomically renamed.
 
 ## Expiration and revocation

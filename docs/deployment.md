@@ -5,7 +5,7 @@
 Download the archive for the host architecture and verify it against the release checksums:
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.2.0
 case "$(uname -m)" in
   x86_64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
@@ -23,7 +23,7 @@ tar -xzf "${ASSET}"
 sudo install -m 0755 fileshare /usr/local/bin/fileshare
 ```
 
-The release archives are static Linux binaries and include the AGPL-3.0 license.
+The release archives are static Linux binaries and include the AGPL-3.0 license. Current source builds can be verified with `fileshare version`; this command is new on `main` and will first appear in the next tagged release.
 
 ## Build from source
 

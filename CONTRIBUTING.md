@@ -16,7 +16,15 @@ Thanks for contributing to `fileshare`.
 
 The project targets Linux and Unix-like systems with `flock`, `statfs`, Unix permissions, and same-filesystem atomic rename. Windows is not currently supported.
 
-## Before submitting a change
+## Workflow
+
+- `main` is the integration branch. Direct commits are the default for small, focused changes.
+- Pull requests are optional for discussion, larger changes, or early review; they are not required.
+- Push only coherent, tested work. Do not push incomplete or known-broken changes.
+- If `main` becomes red, fix forward or revert the offending commit. Do not force-push or rewrite `main`.
+- Wait for CI to pass on the exact commit before creating a release tag.
+
+## Before pushing to main
 
 ```bash
 gofmt -w .
@@ -24,9 +32,25 @@ go test ./...
 go vet ./...
 go build ./...
 go test -race ./...
+git diff --check
 ```
 
 Add tests for behavior changes, especially security-sensitive paths such as token validation, path handling, upload limits, expiration, revocation, and cleanup.
+
+## Versioning
+
+Product versions follow [Semantic Versioning](https://semver.org/):
+
+- During `0.x`, completed features bump the MINOR version, fixes bump the PATCH version, and breaking changes are allowed but must be documented.
+- At `1.0.0` and later, MINOR adds backward-compatible functionality, PATCH adds backward-compatible fixes, and MAJOR introduces breaking changes.
+- Bump the version after each completed feature and before starting the next one. A version bump does **not** automatically create a tag or release.
+- Policy and release-tooling changes may remain under `Unreleased` until the next product version bump.
+- Update `version.go`, `CHANGELOG.md`, and affected documentation together.
+- Create an annotated `vMAJOR.MINOR.PATCH` tag only when explicitly publishing a release, after CI is green.
+
+Product versions are independent of storage schema versions. The metadata schema constants in `store.go` may change without changing the product version, and compatibility requirements still apply.
+
+See [docs/releases.md](docs/releases.md) for the manual publication process and [docs/roadmap.md](docs/roadmap.md) for the v1.0.0 readiness checklist.
 
 ## Repository hygiene
 

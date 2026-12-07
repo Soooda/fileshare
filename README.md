@@ -68,6 +68,15 @@ install -m 0755 bin/share-upload "$HOME/.local/bin/share-upload"
 
 Ensure `$(go env GOPATH)/bin` is on `PATH`. The wrappers invoke `fileshare` from `PATH`.
 
+## Version
+
+```bash
+fileshare version
+fileshare --version
+```
+
+Both commands print the product version. Current source builds report `v0.2.0`; the project remains pre-1.0. These commands are new on `main` and will first appear in the next tagged release. See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/roadmap.md](docs/roadmap.md) for the v1.0.0 readiness checklist.
+
 ## Create links
 
 ```bash
@@ -175,13 +184,15 @@ Read [docs/security.md](docs/security.md) before deploying publicly.
 ## Development
 
 ```bash
+gofmt -w .
 go test ./...
 go vet ./...
 go build ./...
 go test -race ./...
+git diff --check
 ```
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the direct-to-`main` workflow and versioning rules.
 
 ## License
 

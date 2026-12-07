@@ -48,6 +48,12 @@ func run(args []string) error {
 		return purgeCLI(args[1:])
 	case "cleanup":
 		return cleanupCLI(args[1:])
+	case "version", "--version":
+		if len(args) != 1 {
+			return errors.New("usage: fileshare version")
+		}
+		fmt.Printf("fileshare %s\n", productVersion)
+		return nil
 	case "help", "-h", "--help":
 		printUsage()
 		return nil
@@ -57,7 +63,8 @@ func run(args []string) error {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: fileshare <serve|download|upload|list|path|revoke|purge-expired|cleanup>")
+	fmt.Fprintln(os.Stderr, "usage: fileshare <serve|download|upload|list|path|revoke|purge-expired|cleanup|version>")
+	fmt.Fprintln(os.Stderr, "       fileshare --version")
 	fmt.Fprintln(os.Stderr, "download/upload root and URL: --root DIR --base-url URL, or FILESHARE_<MODE>_ROOT and FILESHARE_<MODE>_BASE_URL")
 }
 
